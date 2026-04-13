@@ -1139,6 +1139,32 @@ html, body, #root {
   flex-wrap: wrap;
 }
 
+.graph-similarity-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.graph-similarity-label,
+.graph-similarity-value {
+  font-size: 12px;
+  color: var(--text3);
+}
+
+.graph-similarity-gradient {
+  width: 180px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: linear-gradient(
+    90deg,
+    hsl(198 22% 93%) 0%,
+    hsl(198 52% 64%) 50%,
+    hsl(198 80% 31%) 100%
+  );
+}
+
 .graph-zoom-label {
   font-size: 12px;
   color: var(--text3);

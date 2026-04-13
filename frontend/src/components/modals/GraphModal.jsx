@@ -260,6 +260,12 @@ export default function GraphModal({ graphView }) {
             <button className="btn-secondary" onClick={() => updateZoom(zoom * 1.25)}>+</button>
             <button className="btn-secondary" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }) }}>Reset</button>
           </div>
+          <div className="graph-similarity-legend">
+            <span className="graph-similarity-label">Similarity</span>
+            <div className="graph-similarity-gradient" />
+            <span className="graph-similarity-value">{(plotted.minSimilarity ?? 0).toFixed(2)}</span>
+            <span className="graph-similarity-value">{(plotted.maxSimilarity ?? 1).toFixed(2)}</span>
+          </div>
 
           <div className="graph-canvas-wrap">
             <svg
