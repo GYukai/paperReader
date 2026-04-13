@@ -23,6 +23,7 @@ export function useKeyboard() {
       }
 
       const paper = s.papers.find((p) => p.id === s.selectedId)
+      const hasMultiSelection = (s.selectedIds?.length ?? 0) > 1
 
       switch (e.key) {
         case 'j': case 'ArrowDown': e.preventDefault(); s.navigate(1); break
@@ -32,7 +33,10 @@ export function useKeyboard() {
           e.preventDefault()
           document.getElementById('search-input')?.focus()
           break
-        case 't': if (paper) s.openTags({ mode: 'single', paperId: paper.id }); break
+        case 't':
+          if (hasMultiSelection) s.openTags({ mode: 'batch', paperIds: s.selectedIds })
+          else if (paper) s.openTags({ mode: 'single', paperId: paper.id })
+          break
         case 'r':
           if (paper) await s.updatePaper(paper.id, { read: !paper.read })
           break
