@@ -7,7 +7,7 @@ export default function Toolbar() {
     query, setQuery, filterMode, setFilterMode,
     filterTagId, setFilterTagId, tags,
     viewMode, setViewMode, visibleCols, toggleCol,
-    openImport, openGraph, openRefreshLog, clearSelection, papers, selectedIds, refreshPaperMetadata, showToast,
+    openImport, openGraph, openRefreshLog, clearSelection, selectAllPapers, papers, selectedIds, refreshPaperMetadata, showToast,
   } = useStore()
 
   const [colPickerOpen, setColPickerOpen] = useState(false)
@@ -151,10 +151,15 @@ export default function Toolbar() {
 
       <div id="list-footer">
         <span>{filtered.length} paper{filtered.length !== 1 ? 's' : ''}</span>
-        {selectedIds.length > 1 && (
+        {filtered.length > 0 && (
           <div id="selection-bar">
             <span>{selectedIds.length} selected</span>
-            <button className="selection-bar-btn" onClick={clearSelection}>Clear</button>
+            {selectedIds.length < filtered.length && (
+              <button className="selection-bar-btn" onClick={() => selectAllPapers(filtered.map((p) => p.id))}>Select all</button>
+            )}
+            {selectedIds.length > 0 && (
+              <button className="selection-bar-btn" onClick={clearSelection}>Clear</button>
+            )}
           </div>
         )}
       </div>

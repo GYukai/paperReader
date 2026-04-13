@@ -444,6 +444,19 @@ html, body, #root {
   box-shadow: inset 0 1px 0 #ffffff66;
 }
 
+.paper-item-select {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+
+.paper-select-box {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .paper-item-title {
   font-size: 13px;
   font-weight: 500;
@@ -561,6 +574,9 @@ html, body, #root {
   color: var(--text3);
   font-family: var(--mono);
   font-size: 11px;
+}
+.cell-select {
+  text-align: center;
 }
 
 /* ===== Right panel ===== */
@@ -783,6 +799,37 @@ html, body, #root {
   gap: 8px;
   max-height: 320px;
   overflow-y: auto;
+}
+
+#batch-collection-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.batch-collection-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg3);
+}
+
+.batch-collection-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.batch-collection-buttons {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .batch-paper-item {

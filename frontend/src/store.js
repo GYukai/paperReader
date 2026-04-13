@@ -112,6 +112,18 @@ const useStore = create(
       setFilterMode: (filterMode) => set({ filterMode }),
       setFilterTagId: (filterTagId) => set({ filterTagId }),
       setQuery: (query) => set({ query }),
+      setSelectedIds: (selectedIds) => set({
+        selectedIds,
+        selectedId: selectedIds[selectedIds.length - 1] ?? null,
+        selectionAnchorId: selectedIds[0] ?? null,
+        editingNotes: false,
+      }),
+      selectAllPapers: (paperIds) => set({
+        selectedIds: paperIds,
+        selectedId: paperIds[paperIds.length - 1] ?? null,
+        selectionAnchorId: paperIds[0] ?? null,
+        editingNotes: false,
+      }),
 
       navigate: (dir) => {
         const s = get()
@@ -250,6 +262,21 @@ const useStore = create(
           paperIds.map((paperId) => (
             shouldAdd ? api.addToCollection(paperId, colId) : api.removeFromCollection(paperId, colId)
           ))
+        )
+        await get().loadPapers()
+      },
+
+      batchMoveToCollection: async (paperIds, targetColId) => {
+        const papersById = Object.fromEntries(get().papers.map((paper) => [paper.id, paper]))
+        await Promise.all(
+          paperIds.map(async (paperId) => {
+            const paper = papersById[paperId]
+            const currentIds = (paper?.collections || []).map((col) => col.id)
+            await Promise.all(currentIds.filter((id) => id !== targetColId).map((colId) => api.removeFromCollection(paperId, colId)))
+            if (!currentIds.includes(targetColId)) {
+              await api.addToCollection(paperId, targetColId)
+            }
+          })
         )
         await get().loadPapers()
       },

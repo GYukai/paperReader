@@ -13,6 +13,19 @@ function TagChip({ tag }) {
   )
 }
 
+function SelectBox({ checked, onChange, title }) {
+  return (
+    <input
+      type="checkbox"
+      className="paper-select-box"
+      checked={checked}
+      title={title}
+      onChange={onChange}
+      onClick={(e) => e.stopPropagation()}
+    />
+  )
+}
+
 function ListItem({ paper }) {
   const { selectedId, selectedIds, selectPaper, papers, filterMode, filterTagId, activeCollectionId } = useStore()
   const isSelected = selectedIds.includes(paper.id)
@@ -38,6 +51,13 @@ function ListItem({ paper }) {
       data-id={paper.id}
       onClick={handleClick}
     >
+      <div className="paper-item-select">
+        <SelectBox
+          checked={isSelected}
+          title={isSelected ? 'Deselect paper' : 'Select paper'}
+          onChange={() => selectPaper(paper.id, { toggle: true, orderedIds })}
+        />
+      </div>
       <div className="paper-item-title">{paper.title}</div>
       <div className="paper-item-meta">
         {paper.read && <span className="read-dot" />}
@@ -49,7 +69,7 @@ function ListItem({ paper }) {
 }
 
 function TableView({ papers }) {
-  const { selectedId, selectedIds, selectPaper, visibleCols, columnWidths, sortCol, sortDir, setSort, setColumnWidth } = useStore()
+  const { selectedId, selectedIds, selectPaper, selectAllPapers, setSelectedIds, visibleCols, columnWidths, sortCol, sortDir, setSort, setColumnWidth } = useStore()
 
   const visibleDefs = COLUMN_DEFS.filter((c) => visibleCols.includes(c.id))
 
@@ -89,10 +109,20 @@ function TableView({ papers }) {
     })
   }, [papers, sortCol, sortDir])
 
+  const sortedIds = sorted.map((item) => item.id)
+  const allSelected = sortedIds.length > 0 && sortedIds.every((id) => selectedIds.includes(id))
+
   return (
     <table className="paper-table">
       <thead>
         <tr>
+          <th style={{ width: '34px' }}>
+            <SelectBox
+              checked={allSelected}
+              title={allSelected ? 'Clear current view selection' : 'Select all in current view'}
+              onChange={() => (allSelected ? setSelectedIds([]) : selectAllPapers(sortedIds))}
+            />
+          </th>
           {visibleDefs.map((col) => (
             <th
               key={col.id}
@@ -116,7 +146,7 @@ function TableView({ papers }) {
             isSelected={selectedIds.includes(paper.id)}
             isFocused={paper.id === selectedId}
             onSelect={selectPaper}
-            orderedIds={sorted.map((item) => item.id)}
+            orderedIds={sortedIds}
           />
         ))}
       </tbody>
@@ -145,6 +175,13 @@ function TableRow({ paper, rowIndex, visibleDefs, isSelected, isFocused, onSelec
       data-id={paper.id}
       onClick={handleClick}
     >
+      <td className="cell-select">
+        <SelectBox
+          checked={isSelected}
+          title={isSelected ? 'Deselect paper' : 'Select paper'}
+          onChange={() => onSelect(paper.id, { toggle: true, orderedIds })}
+        />
+      </td>
       {visibleDefs.map((col) => (
         <td key={col.id} className={`cell-${col.id}`}>
           <CellContent col={col} paper={paper} rowIndex={rowIndex} />

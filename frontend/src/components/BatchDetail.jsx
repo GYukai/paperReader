@@ -39,12 +39,21 @@ ${citationNote}}`
 }
 
 export default function BatchDetail({ papers }) {
-  const { openTags, collections, batchSetCollection, batchUpdateRead, batchDeletePapers, showToast } = useStore()
+  const { openTags, collections, batchSetCollection, batchMoveToCollection, batchUpdateRead, batchDeletePapers, showToast } = useStore()
 
   const handleCollectionToggle = async (collectionId, shouldAdd) => {
     try {
       await batchSetCollection(papers.map((paper) => paper.id), collectionId, shouldAdd)
       showToast(`${shouldAdd ? 'Added to' : 'Removed from'} collection.`)
+    } catch (e) {
+      showToast(e.message, true)
+    }
+  }
+
+  const handleMoveToCollection = async (collectionId) => {
+    try {
+      await batchMoveToCollection(papers.map((paper) => paper.id), collectionId)
+      showToast('Moved selected papers to collection.')
     } catch (e) {
       showToast(e.message, true)
     }
@@ -119,22 +128,31 @@ export default function BatchDetail({ papers }) {
 
       {collections.length > 0 && (
         <div id="detail-collections">
-          <div className="detail-section-label">Collections</div>
-          <div className="detail-collections-row">
+          <div className="detail-section-label">Collections: Copy Or Move</div>
+          <div id="batch-collection-actions">
             {collections.map((col) => {
               const count = papers.filter((paper) => paper.collections?.some((c) => c.id === col.id)).length
               const allIn = count === papers.length
               return (
-                <button
-                  key={col.id}
-                  className={`col-assign-btn${allIn ? ' in-col' : ''}`}
-                  style={allIn ? { background: col.color + '22', borderColor: col.color, color: col.color } : {}}
-                  onClick={() => handleCollectionToggle(col.id, !allIn)}
-                  title={allIn ? `Remove all from ${col.name}` : `Add all to ${col.name}`}
-                >
-                  <span className="col-dot-sm" style={{ background: col.color }} />
-                  {col.name} ({count}/{papers.length})
-                </button>
+                <div key={col.id} className="batch-collection-row">
+                  <div className="batch-collection-label">
+                    <span className="col-dot-sm" style={{ background: col.color }} />
+                    {col.name} ({count}/{papers.length})
+                  </div>
+                  <div className="batch-collection-buttons">
+                    <button
+                      className={`col-assign-btn${allIn ? ' in-col' : ''}`}
+                      style={allIn ? { background: col.color + '22', borderColor: col.color, color: col.color } : {}}
+                      onClick={() => handleCollectionToggle(col.id, !allIn)}
+                      title={allIn ? `Remove all from ${col.name}` : `Copy all to ${col.name}`}
+                    >
+                      {allIn ? 'Remove' : 'Copy'}
+                    </button>
+                    <button className="col-assign-btn" onClick={() => handleMoveToCollection(col.id)} title={`Move all to ${col.name}`}>
+                      Move
+                    </button>
+                  </div>
+                </div>
               )
             })}
           </div>
