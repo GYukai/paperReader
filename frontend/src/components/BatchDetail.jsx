@@ -1,5 +1,43 @@
 import useStore from '../store'
 
+function downloadText(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+function escapeCsv(value) {
+  const text = String(value ?? '')
+  return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+}
+
+function toBibTeXKey(paper) {
+  const author = (paper.authors?.[0] || 'paper').split(/\s+/).pop()?.toLowerCase() || 'paper'
+  const year = (paper.published_date || '').slice(0, 4) || 'nodate'
+  const suffix = (paper.arxiv_id || paper.id).toString().replaceAll('.', '')
+  return `${author}${year}${suffix}`
+}
+
+function toBibTeXEntry(paper) {
+  const authors = (paper.authors || []).join(' and ')
+  const year = (paper.published_date || '').slice(0, 4)
+  const citationNote = paper.citation_source ? `  note = {Citations: ${paper.citation_count ?? 0} (${paper.citation_source})},\n` : ''
+  return `@misc{${toBibTeXKey(paper)},
+  title = {${paper.title || ''}},
+  author = {${authors}},
+  year = {${year}},
+  eprint = {${paper.arxiv_id || ''}},
+  archivePrefix = {arXiv},
+  url = {${paper.url || ''}},
+${citationNote}}`
+}
+
 export default function BatchDetail({ papers }) {
   const { openTags, collections, batchSetCollection, batchUpdateRead, batchDeletePapers, showToast } = useStore()
 
@@ -31,6 +69,31 @@ export default function BatchDetail({ papers }) {
     }
   }
 
+  const handleExportCsv = () => {
+    const header = ['id', 'arxiv_id', 'title', 'authors', 'published_date', 'citation_count', 'citation_source', 'url', 'tags', 'collections']
+    const rows = papers.map((paper) => ([
+      paper.id,
+      paper.arxiv_id,
+      paper.title,
+      (paper.authors || []).join('; '),
+      paper.published_date,
+      paper.citation_count ?? 0,
+      paper.citation_source || '',
+      paper.url || '',
+      (paper.tags || []).map((tag) => tag.name).join('; '),
+      (paper.collections || []).map((col) => col.name).join('; '),
+    ]))
+    const content = [header, ...rows].map((row) => row.map(escapeCsv).join(',')).join('\n')
+    downloadText('papers-selection.csv', content, 'text/csv;charset=utf-8')
+    showToast('Exported selection as CSV.')
+  }
+
+  const handleExportBib = () => {
+    const content = papers.map(toBibTeXEntry).join('\n\n')
+    downloadText('papers-selection.bib', content, 'application/x-bibtex;charset=utf-8')
+    showToast('Exported selection as BibTeX.')
+  }
+
   return (
     <div id="detail-view">
       <div id="detail-header">
@@ -43,6 +106,8 @@ export default function BatchDetail({ papers }) {
       <div id="detail-actions">
         <button onClick={() => handleReadUpdate(true)}>Mark Read</button>
         <button onClick={() => handleReadUpdate(false)}>Mark Unread</button>
+        <button onClick={handleExportCsv}>Export CSV</button>
+        <button onClick={handleExportBib}>Export BibTeX</button>
         <button className="btn-delete" onClick={handleDelete}>Delete Selected</button>
       </div>
 
