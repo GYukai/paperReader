@@ -198,6 +198,11 @@ const useStore = create(
         return updated
       },
 
+      batchUpdateRead: async (paperIds, read) => {
+        await Promise.all(paperIds.map((paperId) => api.updatePaper(paperId, { read })))
+        await get().loadPapers()
+      },
+
       batchAddTags: async (paperIds, tagIds) => {
         const papersById = Object.fromEntries(get().papers.map((paper) => [paper.id, paper]))
         await Promise.all(paperIds.map((paperId) => {
@@ -215,6 +220,16 @@ const useStore = create(
           selectedId: s.selectedId === id ? null : s.selectedId,
           selectedIds: s.selectedIds.filter((pid) => pid !== id),
           selectionAnchorId: s.selectionAnchorId === id ? null : s.selectionAnchorId,
+        }))
+      },
+
+      batchDeletePapers: async (paperIds) => {
+        await Promise.all(paperIds.map((paperId) => api.deletePaper(paperId)))
+        set((s) => ({
+          papers: s.papers.filter((paper) => !paperIds.includes(paper.id)),
+          selectedId: null,
+          selectedIds: [],
+          selectionAnchorId: null,
         }))
       },
 

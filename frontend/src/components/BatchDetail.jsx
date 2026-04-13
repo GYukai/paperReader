@@ -1,12 +1,31 @@
 import useStore from '../store'
 
 export default function BatchDetail({ papers }) {
-  const { openTags, collections, batchSetCollection, showToast } = useStore()
+  const { openTags, collections, batchSetCollection, batchUpdateRead, batchDeletePapers, showToast } = useStore()
 
   const handleCollectionToggle = async (collectionId, shouldAdd) => {
     try {
       await batchSetCollection(papers.map((paper) => paper.id), collectionId, shouldAdd)
       showToast(`${shouldAdd ? 'Added to' : 'Removed from'} collection.`)
+    } catch (e) {
+      showToast(e.message, true)
+    }
+  }
+
+  const handleReadUpdate = async (read) => {
+    try {
+      await batchUpdateRead(papers.map((paper) => paper.id), read)
+      showToast(read ? 'Marked selected papers as read.' : 'Marked selected papers as unread.')
+    } catch (e) {
+      showToast(e.message, true)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!window.confirm(`Delete ${papers.length} selected papers?`)) return
+    try {
+      await batchDeletePapers(papers.map((paper) => paper.id))
+      showToast('Deleted selected papers.')
     } catch (e) {
       showToast(e.message, true)
     }
@@ -20,6 +39,12 @@ export default function BatchDetail({ papers }) {
 
       <div id="detail-title">Batch Actions</div>
       <div id="detail-authors">Use Shift for a range and Cmd/Ctrl for additive selection.</div>
+
+      <div id="detail-actions">
+        <button onClick={() => handleReadUpdate(true)}>Mark Read</button>
+        <button onClick={() => handleReadUpdate(false)}>Mark Unread</button>
+        <button className="btn-delete" onClick={handleDelete}>Delete Selected</button>
+      </div>
 
       <div id="detail-tags">
         <button className="add-tag-btn" onClick={() => openTags({ mode: 'batch', paperIds: papers.map((paper) => paper.id) })}>

@@ -24,6 +24,7 @@ export function useKeyboard() {
 
       const paper = s.papers.find((p) => p.id === s.selectedId)
       const hasMultiSelection = (s.selectedIds?.length ?? 0) > 1
+      const selectedPapers = s.papers.filter((p) => s.selectedIds?.includes(p.id))
 
       switch (e.key) {
         case 'j': case 'ArrowDown': e.preventDefault(); s.navigate(1); break
@@ -38,7 +39,12 @@ export function useKeyboard() {
           else if (paper) s.openTags({ mode: 'single', paperId: paper.id })
           break
         case 'r':
-          if (paper) await s.updatePaper(paper.id, { read: !paper.read })
+          if (hasMultiSelection) {
+            const allRead = selectedPapers.length > 0 && selectedPapers.every((p) => p.read)
+            await s.batchUpdateRead(s.selectedIds, !allRead)
+          } else if (paper) {
+            await s.updatePaper(paper.id, { read: !paper.read })
+          }
           break
         case 'p': if (paper?.pdf_url) window.open(paper.pdf_url, '_blank'); break
         case 'Enter': if (paper?.url) window.open(paper.url, '_blank'); break
@@ -49,7 +55,10 @@ export function useKeyboard() {
           if (paper) s.startEditNotes()
           break
         case 'D':
-          if (paper && window.confirm(`Delete "${paper.title}"?`)) {
+          if (hasMultiSelection && window.confirm(`Delete ${s.selectedIds.length} selected papers?`)) {
+            await s.batchDeletePapers(s.selectedIds)
+            s.showToast('Deleted selected papers.')
+          } else if (paper && window.confirm(`Delete "${paper.title}"?`)) {
             await s.deletePaper(paper.id)
             s.showToast('Paper deleted.')
           }
