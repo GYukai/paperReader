@@ -1196,18 +1196,18 @@ html, body, #root {
 
 .graph-axis {
   stroke: var(--border);
-  stroke-width: 1.2;
-}
-
-.graph-midline {
-  stroke: #388bfd33;
-  stroke-width: 1;
-  stroke-dasharray: 6 6;
+  stroke-width: 1.4;
 }
 
 .graph-axis-label {
   fill: var(--text3);
   font-size: 12px;
+}
+
+.graph-axis-value {
+  fill: var(--text3);
+  font-size: 13px;
+  font-weight: 700;
 }
 
 .graph-node {
@@ -1260,6 +1260,7 @@ html, body, #root {
 .modal-box.graph-modal {
   height: min(88vh, 820px);
   overflow: hidden;
+  padding-bottom: 16px;
 }
 
 .graph-inspector {

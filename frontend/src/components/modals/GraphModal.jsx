@@ -40,9 +40,9 @@ function nodeRadius(node, minCitation, maxCitation) {
   return 6 + Math.sqrt(normalized) * 18
 }
 
-function separateNodes(nodes, zoom) {
+function separateNodes(nodes) {
   const adjusted = nodes.map((node) => ({ ...node, sx: node.cx, sy: node.cy }))
-  const padding = 10 + zoom * 3
+  const padding = 12
 
   for (let iteration = 0; iteration < 28; iteration += 1) {
     for (let i = 0; i < adjusted.length; i += 1) {
@@ -52,7 +52,7 @@ function separateNodes(nodes, zoom) {
         const dx = b.sx - a.sx
         const dy = b.sy - a.sy
         const dist = Math.hypot(dx, dy) || 0.0001
-        const minDist = (a.radius + b.radius + padding) * (1 + (zoom - 1) * 0.4)
+        const minDist = a.radius + b.radius + padding
         if (dist >= minDist) continue
         const push = (minDist - dist) / 2
         const ux = dx / dist
@@ -148,8 +148,8 @@ export default function GraphModal({ graphView }) {
   }, [graph])
 
   const displayNodes = useMemo(
-    () => (plotted ? separateNodes(plotted.nodes, zoom) : []),
-    [plotted, zoom]
+    () => (plotted ? separateNodes(plotted.nodes) : []),
+    [plotted]
   )
 
   useEffect(() => {
@@ -176,8 +176,8 @@ export default function GraphModal({ graphView }) {
   }
 
   const clampPan = (nextPan, nextZoom) => {
-    const maxX = ((nextZoom - 1) * WIDTH) / 2
-    const maxY = ((nextZoom - 1) * HEIGHT) / 2
+    const maxX = ((nextZoom - 1) * WIDTH) / 2 + 40
+    const maxY = ((nextZoom - 1) * HEIGHT) / 2 + 40
     return {
       x: clamp(nextPan.x, -maxX, maxX),
       y: clamp(nextPan.y, -maxY, maxY),
@@ -239,6 +239,10 @@ export default function GraphModal({ graphView }) {
     zoomAroundPoint(zoom * factor, point)
   }
 
+  const projectX = (x) => WIDTH / 2 + (x - WIDTH / 2) * zoom + pan.x
+  const projectY = (y) => HEIGHT / 2 + (y - HEIGHT / 2) * zoom + pan.y
+  const scaledRadius = (radius) => radius * (1 + (zoom - 1) * 0.32)
+
   return (
     <Modal onClose={closeGraph} className="xwide graph-modal">
       <div className="modal-title">Graph View <span className="modal-subtitle">{graphView.title}</span></div>
@@ -280,59 +284,54 @@ export default function GraphModal({ graphView }) {
               onWheel={handleWheel}
             >
               <rect x="0" y="0" width={WIDTH} height={HEIGHT} rx="12" fill="var(--bg3)" />
-              <line x1={MARGIN.left} y1={MARGIN.top + plotted.plotHeight} x2={MARGIN.left + plotted.plotWidth} y2={MARGIN.top + plotted.plotHeight} className="graph-axis" />
-              <line x1={MARGIN.left} y1={MARGIN.top} x2={MARGIN.left} y2={MARGIN.top + plotted.plotHeight} className="graph-axis" />
-              <line
-                x1={MARGIN.left}
-                y1={scale(plotted.yMid, plotted.yMin, plotted.yMax, MARGIN.top + plotted.plotHeight, MARGIN.top)}
-                x2={MARGIN.left + plotted.plotWidth}
-                y2={scale(plotted.yMid, plotted.yMin, plotted.yMax, MARGIN.top + plotted.plotHeight, MARGIN.top)}
-                className="graph-midline"
-              />
+              <line x1={MARGIN.left} y1={HEIGHT - MARGIN.bottom} x2={WIDTH - MARGIN.right} y2={HEIGHT - MARGIN.bottom} className="graph-axis" />
+              <line x1={MARGIN.left} y1={MARGIN.top} x2={MARGIN.left} y2={HEIGHT - MARGIN.bottom} className="graph-axis" />
               <text x={MARGIN.left} y={HEIGHT - 16} className="graph-axis-label">Older</text>
-              <text x={MARGIN.left + plotted.plotWidth - 40} y={HEIGHT - 16} className="graph-axis-label">Newer</text>
-              <text x="16" y={MARGIN.top + 6} className="graph-axis-label">Semantic</text>
-              <text x="16" y={MARGIN.top + 22} className="graph-axis-label">spread</text>
+              <text x={WIDTH - MARGIN.right - 42} y={HEIGHT - 16} className="graph-axis-label">Newer</text>
+              <text x="16" y={MARGIN.top + 10} className="graph-axis-label">Topic</text>
+              <text x="16" y={MARGIN.top + 26} className="graph-axis-label">spread</text>
+              <text x={MARGIN.left + 6} y={MARGIN.top + 14} className="graph-axis-value">+</text>
+              <text x={MARGIN.left + 6} y={HEIGHT - MARGIN.bottom - 8} className="graph-axis-value">-</text>
 
-              <g transform={`translate(${pan.x} ${pan.y}) translate(${WIDTH / 2} ${HEIGHT / 2}) scale(${zoom}) translate(${-WIDTH / 2} ${-HEIGHT / 2})`}>
-                {displayNodes.map((node) => {
-                  const radius = node.radius
-                  return (
-                    <g
-                      key={node.id}
-                      className="graph-node"
-                      onMouseEnter={() => setHoveredId(node.id)}
-                      onClick={() => handleNodeClick(node)}
-                    >
+              {displayNodes.map((node) => {
+                const radius = scaledRadius(node.radius)
+                const x = projectX(node.sx)
+                const y = projectY(node.sy)
+                return (
+                  <g
+                    key={node.id}
+                    className="graph-node"
+                    onMouseEnter={() => setHoveredId(node.id)}
+                    onClick={() => handleNodeClick(node)}
+                  >
+                    <circle
+                      cx={x}
+                      cy={y}
+                      r={radius}
+                      fill={nodeColor(node, plotted.minSimilarity, plotted.maxSimilarity)}
+                      className={`graph-node-fill${node.is_selected ? ' graph-node-selected' : ''}`}
+                    />
+                    {node.is_selected && (
                       <circle
-                        cx={node.sx}
-                        cy={node.sy}
-                        r={radius}
-                        fill={nodeColor(node, plotted.minSimilarity, plotted.maxSimilarity)}
-                        className={`graph-node-fill${node.is_selected ? ' graph-node-selected' : ''}`}
+                        cx={x}
+                        cy={y}
+                        r={radius + 5}
+                        className="graph-node-ring"
                       />
-                      {node.is_selected && (
-                        <circle
-                          cx={node.sx}
-                          cy={node.sy}
-                          r={radius + 5}
-                          className="graph-node-ring"
-                        />
-                      )}
-                      {labeledIds.has(node.id) && (
-                        <text
-                          x={node.sx}
-                          y={node.sy - radius - 9}
-                          textAnchor="middle"
-                          className={`graph-node-label${node.is_selected ? ' selected' : ''}`}
-                        >
-                          {node.title.length > 28 ? `${node.title.slice(0, 28)}…` : node.title}
-                        </text>
-                      )}
-                    </g>
-                  )
-                })}
-              </g>
+                    )}
+                    {labeledIds.has(node.id) && (
+                      <text
+                        x={x}
+                        y={y - radius - 9}
+                        textAnchor="middle"
+                        className={`graph-node-label${node.is_selected ? ' selected' : ''}`}
+                      >
+                        {node.title.length > 28 ? `${node.title.slice(0, 28)}…` : node.title}
+                      </text>
+                    )}
+                  </g>
+                )
+              })}
             </svg>
           </div>
 
