@@ -131,7 +131,6 @@ export default function GraphModal({ graphView }) {
     selectPaper(node.id)
     setCurrentSelectedId(node.id)
     setHoveredId(node.id)
-    setPan({ x: 0, y: 0 })
   }
 
   const clampPan = (nextPan, nextZoom) => {
@@ -147,6 +146,20 @@ export default function GraphModal({ graphView }) {
     const clampedZoom = clamp(nextZoom, 1, 4)
     setZoom(clampedZoom)
     setPan((currentPan) => clampPan(currentPan, clampedZoom))
+  }
+
+  const zoomAroundPoint = (nextZoom, point) => {
+    const clampedZoom = clamp(nextZoom, 1, 4)
+    setPan((currentPan) => {
+      if (zoom === clampedZoom) return clampPan(currentPan, clampedZoom)
+      const center = { x: WIDTH / 2, y: HEIGHT / 2 }
+      const nextPan = {
+        x: point.x - center.x - (clampedZoom / zoom) * (point.x - currentPan.x - center.x),
+        y: point.y - center.y - (clampedZoom / zoom) * (point.y - currentPan.y - center.y),
+      }
+      return clampPan(nextPan, clampedZoom)
+    })
+    setZoom(clampedZoom)
   }
 
   const startPan = (event) => {
@@ -171,6 +184,17 @@ export default function GraphModal({ graphView }) {
 
   const endPan = () => {
     setDragState(null)
+  }
+
+  const handleWheel = (event) => {
+    event.preventDefault()
+    const rect = event.currentTarget.getBoundingClientRect()
+    const point = {
+      x: ((event.clientX - rect.left) / rect.width) * WIDTH,
+      y: ((event.clientY - rect.top) / rect.height) * HEIGHT,
+    }
+    const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12
+    zoomAroundPoint(zoom * factor, point)
   }
 
   return (
@@ -205,6 +229,7 @@ export default function GraphModal({ graphView }) {
               onMouseMove={movePan}
               onMouseUp={endPan}
               onMouseLeave={endPan}
+              onWheel={handleWheel}
             >
               <rect x="0" y="0" width={WIDTH} height={HEIGHT} rx="12" fill="var(--bg3)" />
               <line x1={MARGIN.left} y1={MARGIN.top + plotted.plotHeight} x2={MARGIN.left + plotted.plotWidth} y2={MARGIN.top + plotted.plotHeight} className="graph-axis" />
