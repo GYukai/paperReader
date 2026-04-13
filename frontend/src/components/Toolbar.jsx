@@ -7,7 +7,9 @@ export default function Toolbar() {
     query, setQuery, filterMode, setFilterMode,
     filterTagId, setFilterTagId, tags,
     viewMode, setViewMode, visibleCols, toggleCol,
-    openImport, openGraph, openRefreshLog, clearSelection, selectAllPapers, papers, selectedIds, refreshPaperMetadata, showToast,
+    openImport, openGraph, openRefreshLog, clearSelection, selectAllPapers,
+    savedFilters, saveCurrentFilter, applySavedFilter, deleteSavedFilter,
+    papers, selectedIds, refreshPaperMetadata, showToast,
   } = useStore()
 
   const [colPickerOpen, setColPickerOpen] = useState(false)
@@ -56,6 +58,13 @@ export default function Toolbar() {
     })
   }
 
+  const handleSaveFilter = () => {
+    const name = window.prompt('Saved filter name?')
+    if (!name?.trim()) return
+    saveCurrentFilter(name.trim())
+    showToast('Saved smart filter.')
+  }
+
   return (
     <div id="toolbar">
       <input
@@ -96,6 +105,9 @@ export default function Toolbar() {
 
       <div id="toolbar-actions">
         <div id="top-action-bar">
+          <button id="btn-save-filter" onClick={handleSaveFilter} title="Save current filter">
+            Save Filter
+          </button>
           <button id="btn-open-import" onClick={openImport} title="Import .bib (I)">
             Import
           </button>
@@ -119,6 +131,21 @@ export default function Toolbar() {
           >⊞</button>
         </div>
       </div>
+
+      {savedFilters.length > 0 && (
+        <div id="saved-filter-bar">
+          {savedFilters.map((filter) => (
+            <div key={filter.name} className="saved-filter-chip">
+              <button className="saved-filter-main" onClick={() => applySavedFilter(filter.name)} title={`Apply ${filter.name}`}>
+                {filter.name}
+              </button>
+              <button className="saved-filter-delete" onClick={() => deleteSavedFilter(filter.name)} title={`Delete ${filter.name}`}>
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {viewMode === 'table' && (
         <div id="col-picker-bar" ref={pickerRef}>

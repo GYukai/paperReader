@@ -278,7 +278,7 @@ html, body, #root {
   max-width: 100%;
 }
 
-#btn-open-import, #btn-refresh-meta, #btn-open-graph {
+#btn-save-filter, #btn-open-import, #btn-refresh-meta, #btn-open-graph {
   flex: 1 1 0;
   min-width: 0;
   padding: 3px 7px;
@@ -298,7 +298,46 @@ html, body, #root {
   border-right: none;
 }
 
-#btn-open-import:hover, #btn-refresh-meta:hover, #btn-open-graph:hover {
+#btn-save-filter:hover, #btn-open-import:hover, #btn-refresh-meta:hover, #btn-open-graph:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#saved-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.saved-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg3);
+  overflow: hidden;
+}
+
+.saved-filter-main,
+.saved-filter-delete {
+  border: none;
+  background: transparent;
+  color: var(--text2);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.saved-filter-main {
+  padding: 4px 10px;
+}
+
+.saved-filter-delete {
+  padding: 4px 8px;
+  border-left: 1px solid var(--border);
+}
+
+.saved-filter-main:hover,
+.saved-filter-delete:hover {
   background: var(--hover);
   color: var(--text);
 }

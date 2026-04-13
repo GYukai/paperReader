@@ -25,6 +25,7 @@ const useStore = create(
       sortDir: 'desc',
       sidebarWidth: 220,
       listPanelWidth: 360,
+      savedFilters: [],
 
       // ── Runtime data ──────────────────────────────────────────────
       papers: [],
@@ -112,6 +113,38 @@ const useStore = create(
       setFilterMode: (filterMode) => set({ filterMode }),
       setFilterTagId: (filterTagId) => set({ filterTagId }),
       setQuery: (query) => set({ query }),
+      saveCurrentFilter: (name) =>
+        set((s) => {
+          const filter = {
+            name,
+            query: s.query,
+            filterMode: s.filterMode,
+            filterTagId: s.filterTagId,
+            activeCollectionId: s.activeCollectionId,
+          }
+          return {
+            savedFilters: [
+              ...s.savedFilters.filter((item) => item.name !== name),
+              filter,
+            ],
+          }
+        }),
+      applySavedFilter: (name) =>
+        set((s) => {
+          const filter = s.savedFilters.find((item) => item.name === name)
+          if (!filter) return {}
+          return {
+            query: filter.query,
+            filterMode: filter.filterMode,
+            filterTagId: filter.filterTagId,
+            activeCollectionId: filter.activeCollectionId,
+            selectedId: null,
+            selectedIds: [],
+            selectionAnchorId: null,
+          }
+        }),
+      deleteSavedFilter: (name) =>
+        set((s) => ({ savedFilters: s.savedFilters.filter((item) => item.name !== name) })),
       setSelectedIds: (selectedIds) => set({
         selectedIds,
         selectedId: selectedIds[selectedIds.length - 1] ?? null,
@@ -323,6 +356,7 @@ const useStore = create(
         sortDir: s.sortDir,
         sidebarWidth: s.sidebarWidth,
         listPanelWidth: s.listPanelWidth,
+        savedFilters: s.savedFilters,
       }),
     }
   )
