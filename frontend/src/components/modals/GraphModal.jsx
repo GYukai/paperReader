@@ -164,7 +164,7 @@ export default function GraphModal({ graphView }) {
     displayNodes
       .slice()
       .sort((a, b) => (Number(b.is_selected) - Number(a.is_selected)) || ((b.similarity ?? 0) - (a.similarity ?? 0)))
-      .slice(0, 10)
+      .slice(0, Math.min(displayNodes.length, Math.round(8 + (zoom - 1) * 8)))
       .map((node) => node.id)
   )
   if (hovered) labeledIds.add(hovered.id)
