@@ -39,7 +39,17 @@ ${citationNote}}`
 }
 
 export default function BatchDetail({ papers }) {
-  const { openTags, collections, batchSetCollection, batchMoveToCollection, batchUpdateRead, batchDeletePapers, showToast } = useStore()
+  const {
+    openTags,
+    openRefreshLog,
+    collections,
+    batchSetCollection,
+    batchMoveToCollection,
+    batchUpdateRead,
+    batchDeletePapers,
+    refreshPaperMetadata,
+    showToast,
+  } = useStore()
 
   const handleCollectionToggle = async (collectionId, shouldAdd) => {
     try {
@@ -73,6 +83,37 @@ export default function BatchDetail({ papers }) {
     try {
       await batchDeletePapers(papers.map((paper) => paper.id))
       showToast('Deleted selected papers.')
+    } catch (e) {
+      showToast(e.message, true)
+    }
+  }
+
+  const handleRefreshMetadata = async () => {
+    try {
+      const logs = []
+      let citationsUpdated = 0
+      let embeddingsCreated = 0
+      let embeddingsEnabled = false
+
+      for (const paper of papers) {
+        const result = await refreshPaperMetadata(paper.id)
+        citationsUpdated += result.citations_updated || 0
+        embeddingsCreated += result.embeddings_created || 0
+        embeddingsEnabled = embeddingsEnabled || !!result.embeddings_enabled
+        if (Array.isArray(result.logs)) logs.push(...result.logs)
+      }
+
+      openRefreshLog({
+        total: papers.length,
+        citations_updated: citationsUpdated,
+        embeddings_created: embeddingsCreated,
+        embeddings_enabled: embeddingsEnabled,
+        logs,
+      })
+
+      const parts = [`${citationsUpdated} citation updates`]
+      if (embeddingsEnabled) parts.push(`${embeddingsCreated} embeddings created`)
+      showToast(parts.join(' · '))
     } catch (e) {
       showToast(e.message, true)
     }
@@ -113,6 +154,7 @@ export default function BatchDetail({ papers }) {
       <div id="detail-authors">Use Shift for a range and Cmd/Ctrl for additive selection.</div>
 
       <div id="detail-actions">
+        <button onClick={handleRefreshMetadata}>Refresh Metadata</button>
         <button onClick={() => handleReadUpdate(true)}>Mark Read</button>
         <button onClick={() => handleReadUpdate(false)}>Mark Unread</button>
         <button onClick={handleExportCsv}>Export CSV</button>
