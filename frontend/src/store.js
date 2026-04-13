@@ -31,6 +31,8 @@ const useStore = create(
       tags: [],
       collections: [],
       selectedId: null,
+      selectedIds: [],
+      selectionAnchorId: null,
       activeCollectionId: null,
       filterMode: 'all',
       filterTagId: null,
@@ -74,8 +76,39 @@ const useStore = create(
         }),
 
       // ── Selection & filter ────────────────────────────────────────
-      selectPaper: (id) => set({ selectedId: id, editingNotes: false }),
-      setActiveCollection: (id) => set({ activeCollectionId: id, selectedId: null }),
+      selectPaper: (id, options = {}) =>
+        set((s) => {
+          const orderedIds = options.orderedIds ?? s.papers.map((p) => p.id)
+          if (options.range) {
+            const anchor = s.selectionAnchorId ?? s.selectedId ?? id
+            const start = orderedIds.indexOf(anchor)
+            const end = orderedIds.indexOf(id)
+            if (start !== -1 && end !== -1) {
+              const [from, to] = start < end ? [start, end] : [end, start]
+              return {
+                selectedId: id,
+                selectedIds: orderedIds.slice(from, to + 1),
+                selectionAnchorId: anchor,
+                editingNotes: false,
+              }
+            }
+          }
+
+          if (options.toggle) {
+            const has = s.selectedIds.includes(id)
+            const nextIds = has ? s.selectedIds.filter((pid) => pid !== id) : [...s.selectedIds, id]
+            return {
+              selectedId: has ? (nextIds[nextIds.length - 1] ?? null) : id,
+              selectedIds: nextIds,
+              selectionAnchorId: id,
+              editingNotes: false,
+            }
+          }
+
+          return { selectedId: id, selectedIds: [id], selectionAnchorId: id, editingNotes: false }
+        }),
+      clearSelection: () => set({ selectedId: null, selectedIds: [], selectionAnchorId: null, editingNotes: false }),
+      setActiveCollection: (id) => set({ activeCollectionId: id, selectedId: null, selectedIds: [], selectionAnchorId: null }),
       setFilterMode: (filterMode) => set({ filterMode }),
       setFilterTagId: (filterTagId) => set({ filterTagId }),
       setQuery: (query) => set({ query }),
@@ -87,13 +120,13 @@ const useStore = create(
         const idx = ids.indexOf(s.selectedId)
         const next =
           idx === -1 ? ids[0] : ids[Math.max(0, Math.min(ids.length - 1, idx + dir))]
-        if (next !== undefined) set({ selectedId: next, editingNotes: false })
+        if (next !== undefined) set({ selectedId: next, selectedIds: [next], selectionAnchorId: next, editingNotes: false })
       },
 
       // ── Modals ────────────────────────────────────────────────────
       openAdd: () => set({ addOpen: true }),
       closeAdd: () => set({ addOpen: false }),
-      openTags: (paper) => set({ tagsModalPaper: paper }),
+      openTags: (selection) => set({ tagsModalPaper: selection }),
       closeTags: () => set({ tagsModalPaper: null }),
       openImport: () => set({ importOpen: true }),
       closeImport: () => set({ importOpen: false }),
@@ -122,14 +155,29 @@ const useStore = create(
       loadPapers: async () => {
         const { query, activeCollectionId } = get()
         const papers = await api.getPapers(query, activeCollectionId)
-        set({ papers })
+        set((s) => {
+          const nextSelectedIds = s.selectedIds.filter((id) => papers.some((p) => p.id === id))
+          const nextSelectedId = nextSelectedIds.includes(s.selectedId) ? s.selectedId : (nextSelectedIds[nextSelectedIds.length - 1] ?? null)
+          return {
+            papers,
+            selectedId: nextSelectedId,
+            selectedIds: nextSelectedIds,
+            selectionAnchorId: nextSelectedId,
+          }
+        })
       },
 
       addPaper: async (url) => {
         const { paper, created } = await api.addPaper(url)
         set((s) => {
           const exists = s.papers.some((p) => p.id === paper.id)
-          return { papers: exists ? s.papers.map((p) => (p.id === paper.id ? paper : p)) : [paper, ...s.papers] }
+          const nextPapers = exists ? s.papers.map((p) => (p.id === paper.id ? paper : p)) : [paper, ...s.papers]
+          return {
+            papers: nextPapers,
+            selectedId: paper.id,
+            selectedIds: [paper.id],
+            selectionAnchorId: paper.id,
+          }
         })
         return { paper, created }
       },
@@ -144,8 +192,20 @@ const useStore = create(
         const updated = await api.updatePaper(id, data)
         set((s) => ({ papers: s.papers.map((p) => (p.id === id ? updated : p)) }))
         // Sync tagsModalPaper if open for this paper
-        if (get().tagsModalPaper?.id === id) set({ tagsModalPaper: updated })
+        if (get().tagsModalPaper?.mode === 'single' && get().tagsModalPaper?.paperId === id) {
+          set({ tagsModalPaper: { mode: 'single', paperId: id } })
+        }
         return updated
+      },
+
+      batchAddTags: async (paperIds, tagIds) => {
+        const papersById = Object.fromEntries(get().papers.map((paper) => [paper.id, paper]))
+        await Promise.all(paperIds.map((paperId) => {
+          const paper = papersById[paperId]
+          const merged = Array.from(new Set([...(paper?.tags.map((tag) => tag.id) ?? []), ...tagIds]))
+          return api.updatePaper(paperId, { tag_ids: merged })
+        }))
+        await get().loadPapers()
       },
 
       deletePaper: async (id) => {
@@ -153,6 +213,8 @@ const useStore = create(
         set((s) => ({
           papers: s.papers.filter((p) => p.id !== id),
           selectedId: s.selectedId === id ? null : s.selectedId,
+          selectedIds: s.selectedIds.filter((pid) => pid !== id),
+          selectionAnchorId: s.selectionAnchorId === id ? null : s.selectionAnchorId,
         }))
       },
 
@@ -166,6 +228,15 @@ const useStore = create(
         const updated = await api.removeFromCollection(paperId, colId)
         set((s) => ({ papers: s.papers.map((p) => (p.id === paperId ? updated : p)) }))
         return updated
+      },
+
+      batchSetCollection: async (paperIds, colId, shouldAdd) => {
+        await Promise.all(
+          paperIds.map((paperId) => (
+            shouldAdd ? api.addToCollection(paperId, colId) : api.removeFromCollection(paperId, colId)
+          ))
+        )
+        await get().loadPapers()
       },
 
       // ── API: tags ─────────────────────────────────────────────────

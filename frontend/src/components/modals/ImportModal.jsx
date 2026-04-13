@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import Modal from './Modal'
 import useStore from '../../store'
 import * as api from '../../api'
@@ -14,9 +14,38 @@ export default function ImportModal() {
   const { closeImport, loadPapers, showToast } = useStore()
   const [file, setFile] = useState(null)
   const [result, setResult] = useState(null)
+  const [jobId, setJobId] = useState(null)
   const [loading, setLoading] = useState(false)
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef(null)
+
+  useEffect(() => {
+    if (!jobId) return
+    let active = true
+
+    const poll = async () => {
+      try {
+        const data = await api.getImportJob(jobId)
+        if (!active) return
+        setResult(data)
+        if (data.status === 'completed' || data.status === 'failed') {
+          setLoading(false)
+          setJobId(null)
+          if (data.added > 0) await loadPapers()
+          return
+        }
+        setTimeout(poll, 700)
+      } catch (e) {
+        if (!active) return
+        setLoading(false)
+        setJobId(null)
+        showToast(e.message, true)
+      }
+    }
+
+    poll()
+    return () => { active = false }
+  }, [jobId, loadPapers, showToast])
 
   const onFile = (f) => {
     if (!f?.name.toLowerCase().endsWith('.bib')) { showToast('Please select a .bib file', true); return }
@@ -30,13 +59,14 @@ export default function ImportModal() {
     try {
       const data = await api.importBib(file)
       setResult(data)
-      if (data.added > 0) await loadPapers()
+      setJobId(data.job_id)
     } catch (e) {
       showToast(e.message, true)
-    } finally {
       setLoading(false)
     }
   }
+
+  const progress = result?.total ? Math.round((result.processed / result.total) * 100) : 0
 
   return (
     <Modal onClose={closeImport} wide>
@@ -65,7 +95,17 @@ export default function ImportModal() {
         </div>
       )}
 
-      {loading && <div style={{ color: 'var(--text3)', fontSize: 13 }}>Fetching papers from arXiv…</div>}
+      {loading && (
+        <div id="import-progress-block">
+          <div className="import-progress-head">
+            <span>{result?.status === 'queued' ? 'Queued…' : 'Fetching papers from arXiv…'}</span>
+            <span>{result?.processed ?? 0}/{result?.total ?? 0}</span>
+          </div>
+          <div className="import-progress-bar">
+            <div className="import-progress-fill" style={{ width: `${progress}%` }} />
+          </div>
+        </div>
+      )}
 
       {result && (
         <div id="import-results">
@@ -74,6 +114,7 @@ export default function ImportModal() {
             <div className="import-stat"><span className="import-stat-num stat-dup">{result.duplicate}</span> already in library</div>
             {result.error > 0 && <div className="import-stat"><span className="import-stat-num stat-err">{result.error}</span> errors</div>}
             {result.no_arxiv > 0 && <div className="import-stat"><span className="import-stat-num stat-skip">{result.no_arxiv}</span> no arXiv ID</div>}
+            {result.status && <div className="import-stat"><span className="import-stat-num">{progress}%</span> done</div>}
           </div>
           <div id="import-result-list">
             {result.results.map((r, i) => {

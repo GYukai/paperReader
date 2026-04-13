@@ -6,6 +6,8 @@ import os
 
 import httpx
 
+from .arxiv_client import request_with_retry
+
 OPENROUTER_URL = "https://openrouter.ai/api/v1/embeddings"
 DEFAULT_MODEL = "openai/text-embedding-3-small"
 
@@ -40,8 +42,7 @@ async def embed_texts(texts: list[str]) -> tuple[str, list[list[float]]]:
     }
 
     async with httpx.AsyncClient(timeout=60) as client:
-        resp = await client.post(OPENROUTER_URL, headers=headers, json=payload)
-        resp.raise_for_status()
+        resp = await request_with_retry(client, "POST", OPENROUTER_URL, headers=headers, json=payload)
         data = resp.json()
 
     embeddings = [item["embedding"] for item in sorted(data.get("data", []), key=lambda item: item.get("index", 0))]

@@ -14,20 +14,29 @@ function TagChip({ tag }) {
 }
 
 function ListItem({ paper }) {
-  const { selectedId, selectPaper } = useStore()
-  const isSelected = paper.id === selectedId
+  const { selectedId, selectedIds, selectPaper, papers, filterMode, filterTagId, activeCollectionId } = useStore()
+  const isSelected = selectedIds.includes(paper.id)
   const ref = useRef(null)
+  const orderedIds = filterPapers(papers, { filterMode, filterTagId, activeCollectionId }).map((p) => p.id)
 
   useEffect(() => {
-    if (isSelected) ref.current?.scrollIntoView({ block: 'nearest' })
-  }, [isSelected])
+    if (paper.id === selectedId) ref.current?.scrollIntoView({ block: 'nearest' })
+  }, [paper.id, selectedId])
+
+  const handleClick = (e) => {
+    selectPaper(paper.id, {
+      range: e.shiftKey,
+      toggle: e.metaKey || e.ctrlKey,
+      orderedIds,
+    })
+  }
 
   return (
     <div
       ref={ref}
       className={`paper-item${paper.read ? ' read' : ''}${isSelected ? ' selected' : ''}`}
       data-id={paper.id}
-      onClick={() => selectPaper(paper.id)}
+      onClick={handleClick}
     >
       <div className="paper-item-title">{paper.title}</div>
       <div className="paper-item-meta">
@@ -40,7 +49,7 @@ function ListItem({ paper }) {
 }
 
 function TableView({ papers }) {
-  const { selectedId, selectPaper, visibleCols, columnWidths, sortCol, sortDir, setSort, setColumnWidth } = useStore()
+  const { selectedId, selectedIds, selectPaper, visibleCols, columnWidths, sortCol, sortDir, setSort, setColumnWidth } = useStore()
 
   const visibleDefs = COLUMN_DEFS.filter((c) => visibleCols.includes(c.id))
 
@@ -104,8 +113,10 @@ function TableView({ papers }) {
             paper={paper}
             rowIndex={index + 1}
             visibleDefs={visibleDefs}
-            isSelected={paper.id === selectedId}
+            isSelected={selectedIds.includes(paper.id)}
+            isFocused={paper.id === selectedId}
             onSelect={selectPaper}
+            orderedIds={sorted.map((item) => item.id)}
           />
         ))}
       </tbody>
@@ -113,18 +124,26 @@ function TableView({ papers }) {
   )
 }
 
-function TableRow({ paper, rowIndex, visibleDefs, isSelected, onSelect }) {
+function TableRow({ paper, rowIndex, visibleDefs, isSelected, isFocused, onSelect, orderedIds }) {
   const ref = useRef(null)
   useEffect(() => {
-    if (isSelected) ref.current?.scrollIntoView({ block: 'nearest' })
-  }, [isSelected])
+    if (isFocused) ref.current?.scrollIntoView({ block: 'nearest' })
+  }, [isFocused])
+
+  const handleClick = (e) => {
+    onSelect(paper.id, {
+      range: e.shiftKey,
+      toggle: e.metaKey || e.ctrlKey,
+      orderedIds,
+    })
+  }
 
   return (
     <tr
       ref={ref}
       className={`paper-item${paper.read ? ' read' : ''}${isSelected ? ' selected' : ''}`}
       data-id={paper.id}
-      onClick={() => onSelect(paper.id)}
+      onClick={handleClick}
     >
       {visibleDefs.map((col) => (
         <td key={col.id} className={`cell-${col.id}`}>

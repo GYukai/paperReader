@@ -17,10 +17,18 @@ export default function PaperDetail({ paper }) {
   } = useStore()
 
   const [notesVal, setNotesVal] = useState(paper.notes || '')
+  const [editingCitation, setEditingCitation] = useState(false)
+  const [citationCountVal, setCitationCountVal] = useState(String(paper.citation_count ?? 0))
+  const [citationSourceVal, setCitationSourceVal] = useState(paper.citation_source || '')
   const notesRef = useRef(null)
 
   // Sync notes value when paper changes
   useEffect(() => { setNotesVal(paper.notes || '') }, [paper.id, paper.notes])
+  useEffect(() => {
+    setCitationCountVal(String(paper.citation_count ?? 0))
+    setCitationSourceVal(paper.citation_source || '')
+    setEditingCitation(false)
+  }, [paper.id, paper.citation_count, paper.citation_source])
 
   // Focus textarea when editing starts
   useEffect(() => {
@@ -59,6 +67,20 @@ export default function PaperDetail({ paper }) {
     }
   }
 
+  const saveCitation = async () => {
+    const nextCount = Number.parseInt(citationCountVal, 10)
+    if (Number.isNaN(nextCount) || nextCount < 0) {
+      showToast('Citation count must be a non-negative integer.', true)
+      return
+    }
+    await updatePaper(paper.id, {
+      citation_count: nextCount,
+      citation_source: citationSourceVal.trim(),
+    })
+    setEditingCitation(false)
+    showToast('Citation info updated.')
+  }
+
   return (
     <div id="detail-view">
       <div id="detail-header">
@@ -88,17 +110,42 @@ export default function PaperDetail({ paper }) {
         <div id="detail-date">Published: {paper.published_date}</div>
       )}
       <div id="detail-citations">Citations: {paper.citation_count ?? 0}</div>
+      {paper.citation_source && (
+        <div id="detail-citation-source">Source: {paper.citation_source}</div>
+      )}
       {paper.citation_last_refreshed && (
         <div id="detail-citation-refresh">Last refresh: {paper.citation_last_refreshed.slice(0, 19).replace('T', ' ')}</div>
       )}
       {paper.citation_refresh_error && (
         <div id="detail-citation-error">Citation refresh error: {paper.citation_refresh_error}</div>
       )}
+      <div id="detail-citation-edit">
+        {editingCitation ? (
+          <div className="citation-edit-form">
+            <input
+              type="text"
+              value={citationCountVal}
+              onChange={(e) => setCitationCountVal(e.target.value)}
+              placeholder="Citation count"
+            />
+            <input
+              type="text"
+              value={citationSourceVal}
+              onChange={(e) => setCitationSourceVal(e.target.value)}
+              placeholder="Source, e.g. Google Scholar 2026-04-13"
+            />
+            <button className="btn-secondary" onClick={saveCitation}>Save</button>
+            <button className="btn-secondary" onClick={() => setEditingCitation(false)}>Cancel</button>
+          </div>
+        ) : (
+          <button className="btn-secondary" onClick={() => setEditingCitation(true)}>Edit citation info</button>
+        )}
+      </div>
 
       {/* Tags */}
       <div id="detail-tags">
         {paper.tags.map((t) => <TagChip key={t.id} tag={t} />)}
-        <button className="add-tag-btn" onClick={() => openTags(paper)}>+ tag</button>
+        <button className="add-tag-btn" onClick={() => openTags({ mode: 'single', paperId: paper.id })}>+ tag</button>
       </div>
 
       {/* Collections */}

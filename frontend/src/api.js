@@ -49,3 +49,5 @@ export async function importBib(file) {
   }
   return res.json()
 }
+
+export const getImportJob = (jobId) => request('GET', `/api/papers/import/${jobId}`)

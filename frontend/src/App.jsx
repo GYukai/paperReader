@@ -5,6 +5,7 @@ import CollectionsSidebar from './components/CollectionsSidebar'
 import Toolbar from './components/Toolbar'
 import PaperList from './components/PaperList'
 import PaperDetail from './components/PaperDetail'
+import BatchDetail from './components/BatchDetail'
 import AddModal from './components/modals/AddModal'
 import TagsModal from './components/modals/TagsModal'
 import ImportModal from './components/modals/ImportModal'
@@ -15,7 +16,7 @@ import HelpModal from './components/modals/HelpModal'
 
 export default function App() {
   const {
-    papers, selectedId, viewMode, sidebarWidth, listPanelWidth,
+    papers, selectedId, selectedIds, viewMode, sidebarWidth, listPanelWidth,
     addOpen, tagsModalPaper, importOpen, similarPaper, graphView, refreshLog, helpOpen,
     toastMsg,
     loadPapers, loadTags, loadCollections, setSidebarWidth, setListPanelWidth,
@@ -23,6 +24,7 @@ export default function App() {
   } = useStore()
 
   const selectedPaper = papers.find((p) => p.id === selectedId) ?? null
+  const selectedPapers = papers.filter((p) => selectedIds.includes(p.id))
 
   useKeyboard()
 
@@ -76,7 +78,9 @@ export default function App() {
       <div className="panel-resizer" onMouseDown={(e) => startDrag('list', e)} />
 
       <div id="right-panel">
-        {selectedPaper ? (
+        {selectedIds.length > 1 ? (
+          <BatchDetail papers={selectedPapers} />
+        ) : selectedPaper ? (
           <PaperDetail paper={selectedPaper} />
         ) : (
           <div id="detail-empty">
@@ -91,7 +95,7 @@ export default function App() {
       </div>
 
       {addOpen && <AddModal />}
-      {tagsModalPaper && <TagsModal paper={tagsModalPaper} />}
+      {tagsModalPaper && <TagsModal selection={tagsModalPaper} />}
       {importOpen && <ImportModal />}
       {similarPaper && <SimilarModal paper={similarPaper} />}
       {graphView && <GraphModal graphView={graphView} />}

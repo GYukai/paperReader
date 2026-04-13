@@ -2,9 +2,17 @@ import { useState } from 'react'
 import Modal from './Modal'
 import useStore from '../../store'
 
-export default function TagsModal({ paper }) {
-  const { closeTags, tags, updatePaper, createTag } = useStore()
-  const [selected, setSelected] = useState(new Set(paper.tags.map((t) => t.id)))
+export default function TagsModal({ selection }) {
+  const { closeTags, tags, papers, updatePaper, batchAddTags, createTag } = useStore()
+  const selectedPapers = selection.mode === 'single'
+    ? papers.filter((paper) => paper.id === selection.paperId)
+    : papers.filter((paper) => selection.paperIds.includes(paper.id))
+  const commonTagIds = selectedPapers.length
+    ? selectedPapers
+      .map((paper) => new Set(paper.tags.map((tag) => tag.id)))
+      .reduce((acc, set) => new Set([...acc].filter((id) => set.has(id))))
+    : new Set()
+  const [selected, setSelected] = useState(selection.mode === 'single' ? commonTagIds : new Set())
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState('#6366f1')
 
@@ -17,7 +25,11 @@ export default function TagsModal({ paper }) {
   }
 
   const save = async () => {
-    await updatePaper(paper.id, { tag_ids: [...selected] })
+    if (selection.mode === 'single') {
+      await updatePaper(selection.paperId, { tag_ids: [...selected] })
+    } else {
+      await batchAddTags(selection.paperIds, [...selected])
+    }
     closeTags()
   }
 
@@ -30,7 +42,16 @@ export default function TagsModal({ paper }) {
 
   return (
     <Modal onClose={save}>
-      <div className="modal-title">Tags — <span className="modal-subtitle">{paper.title.slice(0, 50)}{paper.title.length > 50 ? '…' : ''}</span></div>
+      <div className="modal-title">
+        Tags — <span className="modal-subtitle">
+          {selection.mode === 'single'
+            ? `${selectedPapers[0]?.title.slice(0, 50) ?? ''}${(selectedPapers[0]?.title.length ?? 0) > 50 ? '…' : ''}`
+            : `${selection.paperIds.length} selected papers`}
+        </span>
+      </div>
+      {selection.mode === 'batch' && (
+        <div className="batch-tag-hint">Selected tags will be added to all chosen papers.</div>
+      )}
 
       <div id="tag-checklist">
         {tags.map((t) => {
@@ -66,7 +87,7 @@ export default function TagsModal({ paper }) {
       </div>
 
       <div className="modal-actions">
-        <button className="btn-primary" onClick={save}>Done</button>
+        <button className="btn-primary" onClick={save}>{selection.mode === 'single' ? 'Done' : 'Add Tags'}</button>
       </div>
     </Modal>
   )

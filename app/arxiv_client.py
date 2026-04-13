@@ -1,7 +1,31 @@
 from __future__ import annotations
+import asyncio
 import re
 import httpx
 import feedparser
+
+
+async def request_with_retry(client: httpx.AsyncClient, method: str, url: str, *, attempts: int = 5, **kwargs):
+    last_error = None
+    for attempt in range(attempts):
+        try:
+            resp = await client.request(method, url, **kwargs)
+            if resp.status_code == 429 or 500 <= resp.status_code < 600:
+                retry_after = resp.headers.get("Retry-After")
+                if attempt == attempts - 1:
+                    resp.raise_for_status()
+                delay = float(retry_after) if retry_after and retry_after.isdigit() else min(2 ** attempt, 12)
+                await asyncio.sleep(delay)
+                continue
+            resp.raise_for_status()
+            return resp
+        except (httpx.HTTPError, httpx.TimeoutException) as exc:
+            last_error = exc
+            if attempt == attempts - 1:
+                raise
+            await asyncio.sleep(min(2 ** attempt, 12))
+    if last_error:
+        raise last_error
 
 
 def extract_arxiv_id(url_or_id: str) -> str | None:
@@ -28,8 +52,7 @@ async def fetch_paper(arxiv_id: str) -> dict:
     """Fetch paper metadata from arXiv API."""
     url = f"https://export.arxiv.org/api/query?id_list={arxiv_id}&max_results=1"
     async with httpx.AsyncClient(timeout=15) as client:
-        resp = await client.get(url)
-        resp.raise_for_status()
+        resp = await request_with_retry(client, "GET", url)
 
         feed = feedparser.parse(resp.text)
         if not feed.entries:
@@ -70,8 +93,7 @@ async def fetch_paper(arxiv_id: str) -> dict:
 async def fetch_citation_count(client: httpx.AsyncClient, arxiv_id: str) -> int:
     """Fetch citation count from Semantic Scholar."""
     url = f"https://api.semanticscholar.org/graph/v1/paper/ARXIV:{arxiv_id}"
-    resp = await client.get(url, params={"fields": "citationCount"})
-    resp.raise_for_status()
+    resp = await request_with_retry(client, "GET", url, params={"fields": "citationCount"})
     data = resp.json()
     return int(data.get("citationCount") or 0)
 

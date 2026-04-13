@@ -32,7 +32,7 @@ export function useKeyboard() {
           e.preventDefault()
           document.getElementById('search-input')?.focus()
           break
-        case 't': if (paper) s.openTags(paper); break
+        case 't': if (paper) s.openTags({ mode: 'single', paperId: paper.id }); break
         case 'r':
           if (paper) await s.updatePaper(paper.id, { read: !paper.read })
           break

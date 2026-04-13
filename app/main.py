@@ -1,5 +1,7 @@
 from __future__ import annotations
+import asyncio
 from datetime import datetime
+from uuid import uuid4
 from fastapi import FastAPI, Depends, HTTPException, Query, UploadFile, File
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -9,7 +11,7 @@ from pydantic import BaseModel
 from typing import Optional
 import os
 
-from .database import engine, get_db, Base, ensure_schema
+from .database import engine, get_db, Base, ensure_schema, SessionLocal
 from .models import Paper, Tag, Collection
 from .arxiv_client import extract_arxiv_id, fetch_paper, fetch_citation_count_for_arxiv
 from .bibtex_parser import parse_bib
@@ -25,6 +27,7 @@ Base.metadata.create_all(bind=engine)
 ensure_schema()
 
 app = FastAPI(title="Paper Reader")
+import_jobs: dict[str, dict] = {}
 
 # ---------- Schemas ----------
 
@@ -35,6 +38,8 @@ class UpdatePaperRequest(BaseModel):
     read: Optional[bool] = None
     notes: Optional[str] = None
     tag_ids: Optional[list[int]] = None
+    citation_count: Optional[int] = None
+    citation_source: Optional[str] = None
 
 class CreateTagRequest(BaseModel):
     name: str
@@ -71,6 +76,7 @@ def paper_to_dict(p: Paper) -> dict:
         "citation_count": p.citation_count or 0,
         "citation_last_refreshed": p.citation_last_refreshed.isoformat() if p.citation_last_refreshed else "",
         "citation_refresh_error": p.citation_refresh_error or "",
+        "citation_source": p.citation_source or "",
         "read": p.read,
         "notes": p.notes or "",
         "added_date": p.added_date.isoformat() if p.added_date else "",
@@ -137,6 +143,7 @@ async def refresh_paper_metadata(db: Session, papers: list[Paper]) -> dict:
                 refreshed_citations += 1
             paper.citation_last_refreshed = datetime.utcnow()
             paper.citation_refresh_error = ""
+            paper.citation_source = "Semantic Scholar"
             logs.append({
                 "paper_id": paper.id,
                 "title": paper.title,
@@ -175,6 +182,57 @@ async def refresh_paper_metadata(db: Session, papers: list[Paper]) -> dict:
         "embeddings_enabled": embeddings_ready,
         "logs": logs,
     }
+
+
+async def run_import_job(job_id: str, entries: list[dict]):
+    db = SessionLocal()
+    job = import_jobs[job_id]
+    try:
+      job["status"] = "running"
+      for entry in entries:
+          key, arxiv_id = entry["key"], entry["arxiv_id"]
+          if arxiv_id is None:
+              result = {"key": key, "arxiv_id": None, "status": "no_arxiv", "title": None, "error": None}
+              job["results"].append(result)
+              job["no_arxiv"] += 1
+              job["processed"] += 1
+              continue
+
+          existing = db.query(Paper).filter(Paper.arxiv_id == arxiv_id).first()
+          if existing:
+              result = {"key": key, "arxiv_id": arxiv_id, "status": "duplicate", "title": existing.title, "error": None}
+              job["results"].append(result)
+              job["duplicate"] += 1
+              job["processed"] += 1
+              continue
+
+          try:
+              meta = await fetch_paper(arxiv_id)
+              paper = Paper(**meta)
+              db.add(paper)
+              await populate_paper_embeddings([paper])
+              db.commit()
+              db.refresh(paper)
+              result = {"key": key, "arxiv_id": arxiv_id, "status": "added", "title": paper.title, "error": None}
+              job["results"].append(result)
+              job["added"] += 1
+          except Exception as e:
+              db.rollback()
+              result = {"key": key, "arxiv_id": arxiv_id, "status": "error", "title": None, "error": str(e)}
+              job["results"].append(result)
+              job["error"] += 1
+
+          job["processed"] += 1
+          job["updated_at"] = datetime.utcnow().isoformat()
+
+      job["status"] = "completed"
+      job["updated_at"] = datetime.utcnow().isoformat()
+    except Exception as exc:
+      job["status"] = "failed"
+      job["detail"] = str(exc)
+      job["updated_at"] = datetime.utcnow().isoformat()
+    finally:
+      db.close()
 
 
 def build_graph_nodes(papers: list[Paper], selected_id: Optional[int]) -> list[dict]:
@@ -280,6 +338,12 @@ def update_paper(paper_id: int, req: UpdatePaperRequest, db: Session = Depends(g
         p.notes = req.notes
     if req.tag_ids is not None:
         p.tags = db.query(Tag).filter(Tag.id.in_(req.tag_ids)).all()
+    if req.citation_count is not None:
+        p.citation_count = req.citation_count
+        p.citation_last_refreshed = datetime.utcnow()
+        p.citation_refresh_error = ""
+    if req.citation_source is not None:
+        p.citation_source = req.citation_source
     db.commit()
     db.refresh(p)
     return paper_to_dict(p)
@@ -418,7 +482,7 @@ async def graph_subset(req: GraphRequest, db: Session = Depends(get_db)):
 # ---------- BibTeX import ----------
 
 @app.post("/api/papers/import")
-async def import_bibtex(file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def import_bibtex(file: UploadFile = File(...)):
     if not file.filename or not file.filename.lower().endswith(".bib"):
         raise HTTPException(status_code=400, detail="Please upload a .bib file")
     raw = await file.read()
@@ -432,35 +496,30 @@ async def import_bibtex(file: UploadFile = File(...), db: Session = Depends(get_
     entries = parse_bib(text)
     if not entries:
         raise HTTPException(status_code=400, detail="No BibTeX entries found in file")
-    results = []
-    for entry in entries:
-        key, arxiv_id = entry["key"], entry["arxiv_id"]
-        if arxiv_id is None:
-            results.append({"key": key, "arxiv_id": None, "status": "no_arxiv", "title": None, "error": None})
-            continue
-        existing = db.query(Paper).filter(Paper.arxiv_id == arxiv_id).first()
-        if existing:
-            results.append({"key": key, "arxiv_id": arxiv_id, "status": "duplicate", "title": existing.title, "error": None})
-            continue
-        try:
-            meta = await fetch_paper(arxiv_id)
-            paper = Paper(**meta)
-            db.add(paper)
-            await populate_paper_embeddings([paper])
-            db.commit()
-            db.refresh(paper)
-            results.append({"key": key, "arxiv_id": arxiv_id, "status": "added", "title": paper.title, "error": None})
-        except Exception as e:
-            db.rollback()
-            results.append({"key": key, "arxiv_id": arxiv_id, "status": "error", "title": None, "error": str(e)})
-    added = sum(1 for r in results if r["status"] == "added")
-    return {
-        "total": len(entries), "added": added,
-        "duplicate": sum(1 for r in results if r["status"] == "duplicate"),
-        "no_arxiv": sum(1 for r in results if r["status"] == "no_arxiv"),
-        "error": sum(1 for r in results if r["status"] == "error"),
-        "results": results,
+    job_id = uuid4().hex
+    import_jobs[job_id] = {
+        "job_id": job_id,
+        "status": "queued",
+        "total": len(entries),
+        "processed": 0,
+        "added": 0,
+        "duplicate": 0,
+        "no_arxiv": 0,
+        "error": 0,
+        "results": [],
+        "updated_at": datetime.utcnow().isoformat(),
+        "detail": None,
     }
+    asyncio.create_task(run_import_job(job_id, entries))
+    return import_jobs[job_id]
+
+
+@app.get("/api/papers/import/{job_id}")
+async def import_bibtex_status(job_id: str):
+    job = import_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Import job not found")
+    return job
 
 
 @app.post("/api/papers/refresh-metadata")

@@ -21,6 +21,8 @@ def ensure_schema():
             conn.execute(text("ALTER TABLE papers ADD COLUMN citation_last_refreshed DATETIME"))
         if "citation_refresh_error" not in columns:
             conn.execute(text("ALTER TABLE papers ADD COLUMN citation_refresh_error TEXT DEFAULT ''"))
+        if "citation_source" not in columns:
+            conn.execute(text("ALTER TABLE papers ADD COLUMN citation_source TEXT DEFAULT ''"))
         if "abstract_embedding" not in columns:
             conn.execute(text("ALTER TABLE papers ADD COLUMN abstract_embedding TEXT DEFAULT ''"))
         if "embedding_model" not in columns:
