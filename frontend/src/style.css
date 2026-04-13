@@ -1119,7 +1119,9 @@ html, body, #root {
 .graph-shell {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  min-height: 0;
+  height: 100%;
 }
 
 .graph-legend {
@@ -1134,6 +1136,7 @@ html, body, #root {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .graph-zoom-label {
@@ -1143,13 +1146,15 @@ html, body, #root {
 }
 
 .graph-canvas-wrap {
-  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
   border-radius: 12px;
 }
 
 .paper-graph {
   width: 100%;
-  height: auto;
+  height: 100%;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg3);
@@ -1193,8 +1198,8 @@ html, body, #root {
 }
 
 .graph-node-fill {
-  stroke: #dce9f7;
-  stroke-width: 1.6;
+  stroke: #f8fbfd;
+  stroke-width: 2.2;
   paint-order: stroke fill;
 }
 
@@ -1205,8 +1210,8 @@ html, body, #root {
 
 .graph-node-ring {
   fill: none;
-  stroke: #f59e0b88;
-  stroke-width: 2;
+  stroke: #a55d00;
+  stroke-width: 2.2;
   stroke-dasharray: 5 4;
 }
 
@@ -1224,6 +1229,15 @@ html, body, #root {
 .graph-node-label.selected {
   fill: #8a5a00;
   font-weight: 700;
+}
+
+.modal-box.graph-modal {
+  height: min(88vh, 820px);
+  overflow: hidden;
+}
+
+.graph-inspector {
+  flex-shrink: 0;
 }
 
 .graph-inspector {

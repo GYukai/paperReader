@@ -27,9 +27,10 @@ function nodeColor(node, similarityMin, similarityMax) {
   const t = similarityMax === similarityMin
     ? 0.5
     : clamp((raw - similarityMin) / (similarityMax - similarityMin), 0, 1)
-  const lightness = 90 - t * 48
-  const saturation = 38 + t * 34
-  return `hsl(203 ${saturation}% ${lightness}%)`
+  const emphasized = Math.pow(t, 0.62)
+  const lightness = 93 - emphasized * 62
+  const saturation = 22 + emphasized * 58
+  return `hsl(198 ${saturation}% ${lightness}%)`
 }
 
 function nodeRadius(node, minCitation, maxCitation) {
@@ -37,6 +38,41 @@ function nodeRadius(node, minCitation, maxCitation) {
   if (maxCitation === minCitation) return 11
   const normalized = clamp((citation - minCitation) / (maxCitation - minCitation), 0, 1)
   return 6 + Math.sqrt(normalized) * 18
+}
+
+function separateNodes(nodes, zoom) {
+  const adjusted = nodes.map((node) => ({ ...node, sx: node.cx, sy: node.cy }))
+  const padding = 10 + zoom * 3
+
+  for (let iteration = 0; iteration < 28; iteration += 1) {
+    for (let i = 0; i < adjusted.length; i += 1) {
+      for (let j = i + 1; j < adjusted.length; j += 1) {
+        const a = adjusted[i]
+        const b = adjusted[j]
+        const dx = b.sx - a.sx
+        const dy = b.sy - a.sy
+        const dist = Math.hypot(dx, dy) || 0.0001
+        const minDist = (a.radius + b.radius + padding) * (1 + (zoom - 1) * 0.4)
+        if (dist >= minDist) continue
+        const push = (minDist - dist) / 2
+        const ux = dx / dist
+        const uy = dy / dist
+        a.sx -= ux * push
+        a.sy -= uy * push
+        b.sx += ux * push
+        b.sy += uy * push
+      }
+    }
+
+    for (const node of adjusted) {
+      node.sx += (node.cx - node.sx) * 0.1
+      node.sy += (node.cy - node.sy) * 0.1
+      node.sx = clamp(node.sx, MARGIN.left + node.radius, WIDTH - MARGIN.right - node.radius)
+      node.sy = clamp(node.sy, MARGIN.top + node.radius, HEIGHT - MARGIN.bottom - node.radius)
+    }
+  }
+
+  return adjusted
 }
 
 export default function GraphModal({ graphView }) {
@@ -99,6 +135,7 @@ export default function GraphModal({ graphView }) {
       maxSimilarity,
       nodes: nodes.map((node) => ({
         ...node,
+        radius: nodeRadius(node, minCitation, maxCitation),
         cx: scale(node.time_value, xMin, xMax, MARGIN.left, MARGIN.left + plotWidth),
         cy: scale(node.semantic_y, yMin, yMax, MARGIN.top + plotHeight, MARGIN.top),
       })),
@@ -110,19 +147,24 @@ export default function GraphModal({ graphView }) {
     }
   }, [graph])
 
+  const displayNodes = useMemo(
+    () => (plotted ? separateNodes(plotted.nodes, zoom) : []),
+    [plotted, zoom]
+  )
+
   useEffect(() => {
     setHoveredId(graph?.selected_id ?? null)
   }, [graph])
 
-  const hovered = plotted?.nodes.find((node) => node.id === hoveredId)
-    ?? plotted?.nodes.find((node) => node.is_selected)
+  const hovered = displayNodes.find((node) => node.id === hoveredId)
+    ?? displayNodes.find((node) => node.is_selected)
     ?? null
 
   const labeledIds = new Set(
-    (plotted?.nodes ?? [])
+    displayNodes
       .slice()
       .sort((a, b) => (Number(b.is_selected) - Number(a.is_selected)) || ((b.similarity ?? 0) - (a.similarity ?? 0)))
-      .slice(0, 8)
+      .slice(0, 10)
       .map((node) => node.id)
   )
   if (hovered) labeledIds.add(hovered.id)
@@ -198,7 +240,7 @@ export default function GraphModal({ graphView }) {
   }
 
   return (
-    <Modal onClose={closeGraph} className="xwide">
+    <Modal onClose={closeGraph} className="xwide graph-modal">
       <div className="modal-title">Graph View <span className="modal-subtitle">{graphView.title}</span></div>
 
       {!graph && !error && <div style={{ color: 'var(--text3)', fontSize: 13 }}>Building semantic graph…</div>}
@@ -247,8 +289,8 @@ export default function GraphModal({ graphView }) {
               <text x="16" y={MARGIN.top + 22} className="graph-axis-label">spread</text>
 
               <g transform={`translate(${pan.x} ${pan.y}) translate(${WIDTH / 2} ${HEIGHT / 2}) scale(${zoom}) translate(${-WIDTH / 2} ${-HEIGHT / 2})`}>
-                {plotted.nodes.map((node) => {
-                  const radius = nodeRadius(node, plotted.minCitation, plotted.maxCitation)
+                {displayNodes.map((node) => {
+                  const radius = node.radius
                   return (
                     <g
                       key={node.id}
@@ -257,24 +299,24 @@ export default function GraphModal({ graphView }) {
                       onClick={() => handleNodeClick(node)}
                     >
                       <circle
-                        cx={node.cx}
-                        cy={node.cy}
+                        cx={node.sx}
+                        cy={node.sy}
                         r={radius}
                         fill={nodeColor(node, plotted.minSimilarity, plotted.maxSimilarity)}
                         className={`graph-node-fill${node.is_selected ? ' graph-node-selected' : ''}`}
                       />
                       {node.is_selected && (
                         <circle
-                          cx={node.cx}
-                          cy={node.cy}
+                          cx={node.sx}
+                          cy={node.sy}
                           r={radius + 5}
                           className="graph-node-ring"
                         />
                       )}
                       {labeledIds.has(node.id) && (
                         <text
-                          x={node.cx}
-                          y={node.cy - radius - 9}
+                          x={node.sx}
+                          y={node.sy - radius - 9}
                           textAnchor="middle"
                           className={`graph-node-label${node.is_selected ? ' selected' : ''}`}
                         >
@@ -297,7 +339,7 @@ export default function GraphModal({ graphView }) {
               <div className="graph-inspector-meta">
                 {formatDateLabel(hovered)} · {hovered.citation_count ?? 0} citations · similarity {((hovered.similarity ?? 0) * 100).toFixed(1)}%
               </div>
-              <div className="graph-inspector-note">Click a node to recenter. When zoomed in, drag the canvas to pan.</div>
+              <div className="graph-inspector-note">Y axis: {graph.y_axis}. Higher/lower position means a different secondary topic direction, not more or less similarity.</div>
             </div>
           )}
         </div>

@@ -439,7 +439,7 @@ async def graph_papers(paper_id: int, db: Session = Depends(get_db)):
             "time_value": paper_time_value(selected),
             "semantic_y": 0.0,
         }
-        return {"selected_id": paper_id, "y_axis": "secondary semantic spread", "nodes": [only]}
+        return {"selected_id": paper_id, "y_axis": "secondary embedding dimension (topic spread)", "nodes": [only]}
 
     ready = await populate_paper_embeddings(papers)
     if not ready:
@@ -452,7 +452,7 @@ async def graph_papers(paper_id: int, db: Session = Depends(get_db)):
     for paper in papers:
         db.refresh(paper)
 
-    return {"selected_id": paper_id, "y_axis": "secondary semantic spread", "nodes": build_graph_nodes(papers, paper_id)}
+    return {"selected_id": paper_id, "y_axis": "secondary embedding dimension (topic spread)", "nodes": build_graph_nodes(papers, paper_id)}
 
 
 @app.post("/api/graph")
@@ -474,7 +474,7 @@ async def graph_subset(req: GraphRequest, db: Session = Depends(get_db)):
     selected_id = req.selected_id if any(paper.id == req.selected_id for paper in papers) else None
     return {
         "selected_id": selected_id,
-        "y_axis": "secondary semantic spread",
+        "y_axis": "secondary embedding dimension (topic spread)",
         "nodes": build_graph_nodes(papers, selected_id),
     }
 
