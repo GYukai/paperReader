@@ -7,3 +7,6 @@ frontend/.vite/
 npm-debug.log*
 papers.db
 .claude/
+/node_modules/
+/package.json
+/package-lock.json
