@@ -3,7 +3,7 @@ import Modal from './Modal'
 import useStore from '../../store'
 
 export default function AddModal() {
-  const { closeAdd, addPaper, selectPaper, showToast } = useStore()
+  const { closeAdd, addPaper, openJobs, showToast } = useStore()
   const [url, setUrl] = useState('')
   const [status, setStatus] = useState(null) // { text, type: 'loading'|'error' }
   const [loading, setLoading] = useState(false)
@@ -11,12 +11,12 @@ export default function AddModal() {
   const submit = async () => {
     if (!url.trim()) return
     setLoading(true)
-    setStatus({ text: 'Fetching…', type: 'loading' })
+    setStatus({ text: 'Queueing…', type: 'loading' })
     try {
-      const { paper, created } = await addPaper(url.trim())
-      selectPaper(paper.id)
+      const { job, queued } = await addPaper(url.trim())
       closeAdd()
-      if (!created) showToast('Paper already in library — selected it.')
+      openJobs(job?.id ?? null)
+      showToast(queued ? 'Paper queued.' : 'Paper job already queued.')
     } catch (e) {
       setStatus({ text: e.message, type: 'error' })
     } finally {

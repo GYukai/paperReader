@@ -1,20 +1,20 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, Table, ForeignKey, JSON
+from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, Table, ForeignKey, JSON, Float, UniqueConstraint
 from sqlalchemy.orm import relationship, backref
 from .database import Base
 
 paper_tags = Table(
     "paper_tags",
     Base.metadata,
-    Column("paper_id", Integer, ForeignKey("papers.id", ondelete="CASCADE")),
-    Column("tag_id", Integer, ForeignKey("tags.id", ondelete="CASCADE")),
+    Column("paper_id", Integer, ForeignKey("papers.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", Integer, ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True),
 )
 
 paper_collections = Table(
     "paper_collections",
     Base.metadata,
-    Column("paper_id", Integer, ForeignKey("papers.id", ondelete="CASCADE")),
-    Column("collection_id", Integer, ForeignKey("collections.id", ondelete="CASCADE")),
+    Column("paper_id", Integer, ForeignKey("papers.id", ondelete="CASCADE"), primary_key=True),
+    Column("collection_id", Integer, ForeignKey("collections.id", ondelete="CASCADE"), primary_key=True),
 )
 
 
@@ -53,6 +53,20 @@ class Paper(Base):
 
     tags = relationship("Tag", secondary=paper_tags, back_populates="papers", lazy="selectin")
     collections = relationship("Collection", secondary=paper_collections, back_populates="papers", lazy="selectin")
+    outgoing_relations = relationship(
+        "PaperRelation",
+        foreign_keys="PaperRelation.source_paper_id",
+        back_populates="source_paper",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+    incoming_relations = relationship(
+        "PaperRelation",
+        foreign_keys="PaperRelation.target_paper_id",
+        back_populates="target_paper",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
 
 
 class Tag(Base):
@@ -63,3 +77,72 @@ class Tag(Base):
     color = Column(String, default="#6366f1")
 
     papers = relationship("Paper", secondary=paper_tags, back_populates="tags", lazy="select")
+
+
+class RelationType(Base):
+    __tablename__ = "relation_types"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, unique=True, nullable=False)
+    color = Column(String, default="#2f8f56")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    relations = relationship("PaperRelation", back_populates="relation_type", cascade="all, delete-orphan", lazy="select")
+
+
+class PaperRelation(Base):
+    __tablename__ = "paper_relations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    source_paper_id = Column(Integer, ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    target_paper_id = Column(Integer, ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    relation_type_id = Column(Integer, ForeignKey("relation_types.id", ondelete="CASCADE"), nullable=False, index=True)
+    description = Column(Text, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    source_paper = relationship("Paper", foreign_keys=[source_paper_id], back_populates="outgoing_relations", lazy="joined")
+    target_paper = relationship("Paper", foreign_keys=[target_paper_id], back_populates="incoming_relations", lazy="joined")
+    relation_type = relationship("RelationType", back_populates="relations", lazy="joined")
+
+
+class SemanticCacheEntry(Base):
+    __tablename__ = "semantic_cache_entries"
+
+    key = Column(String, primary_key=True)
+    value = Column(Text, nullable=False)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class GraphNodePosition(Base):
+    __tablename__ = "graph_node_positions"
+    __table_args__ = (
+        UniqueConstraint("paper_id", "collection_id", name="ux_graph_node_positions_paper_id_collection_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    paper_id = Column(Integer, ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    collection_id = Column(Integer, nullable=False, default=0, index=True)
+    manual_y = Column(Float, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class BackgroundJob(Base):
+    __tablename__ = "background_jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_type = Column(String, nullable=False, index=True)
+    status = Column(String, nullable=False, default="queued", index=True)
+    label = Column(String, nullable=False, default="")
+    payload = Column(Text, nullable=False, default="{}")
+    result = Column(Text, nullable=False, default="{}")
+    error = Column(Text, default="")
+    dedupe_key = Column(String, nullable=True, index=True)
+    paper_id = Column(Integer, ForeignKey("papers.id", ondelete="SET NULL"), nullable=True, index=True)
+    attempt_count = Column(Integer, nullable=False, default=0)
+    max_attempts = Column(Integer, nullable=False, default=5)
+    available_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)

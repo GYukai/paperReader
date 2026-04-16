@@ -1,21 +1,24 @@
-import { useState, useRef, useEffect } from 'react'
-import useStore from '../store'
+import { useState, useRef, useEffect, useMemo } from 'react'
+import useStore, { filterPapers } from '../store'
 import { COLUMN_DEFS } from '../constants'
 
 export default function Toolbar() {
   const {
     query, setQuery, filterMode, setFilterMode,
     filterTagId, setFilterTagId, tags,
-    viewMode, setViewMode, visibleCols, toggleCol,
-    openImport, openGraph, openRefreshLog, clearSelection, selectAllPapers,
+    workspaceMode, setWorkspaceMode, viewMode, setViewMode, visibleCols, toggleCol,
+    closeGraph,
+    openImport, openGraph, openCluster, openJobs, clearSelection, selectAllPapers,
     savedFilters, saveCurrentFilter, applySavedFilter, deleteSavedFilter,
-    papers, selectedIds, refreshPaperMetadata, showToast,
+    papers, selectedIds, refreshPaperMetadata, showToast, similarView,
+    filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
+    setFilterYear, setFilterCitationMin, setFilterCitationMax, setFilterSimilarityMin, clearAdvancedFilters,
   } = useStore()
 
   const [colPickerOpen, setColPickerOpen] = useState(false)
+  const [advOpen, setAdvOpen] = useState(false)
   const pickerRef = useRef(null)
 
-  // Close picker on outside click
   useEffect(() => {
     const handler = (e) => {
       if (pickerRef.current && !pickerRef.current.contains(e.target)) setColPickerOpen(false)
@@ -24,38 +27,37 @@ export default function Toolbar() {
     return () => document.removeEventListener('mousedown', handler)
   }, [])
 
-  const filtered = papers.filter((p) => {
-    if (filterMode === 'read' && !p.read) return false
-    if (filterMode === 'unread' && p.read) return false
-    if (filterTagId !== null && !p.tags.some((t) => t.id === filterTagId)) return false
-    return true
-  })
+  const filtered = useMemo(
+    () => filterPapers(papers, { filterMode, filterTagId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin }),
+    [papers, filterMode, filterTagId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin]
+  )
+
+  // Year bounds from current data for placeholder hints
+  const yearBounds = useMemo(() => {
+    const years = papers.map((p) => p.published_date ? parseInt(p.published_date.slice(0, 4), 10) : null).filter(Boolean)
+    return years.length ? { min: Math.min(...years), max: Math.max(...years) } : { min: 2000, max: new Date().getFullYear() }
+  }, [papers])
+
+  const advFilterCount = [filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin].filter((v) => v != null).length
 
   const handleRefreshMetadata = async () => {
     try {
       const result = await refreshPaperMetadata()
-      openRefreshLog(result)
-      const parts = [`${result.citations_updated} citation updates`]
-      if (result.embeddings_enabled) {
-        parts.push(`${result.embeddings_created} embeddings created`)
-      }
-      showToast(parts.join(' · '))
+      openJobs(result.citation_jobs?.[0]?.id ?? result.embedding_jobs?.[0]?.id ?? null)
+      showToast(`Queued ${result.queued} jobs.`)
     } catch (e) {
       showToast(e.message, true)
     }
   }
 
   const handleOpenGraph = () => {
-    if (!filtered.length) {
-      showToast('No visible papers to graph.', true)
-      return
-    }
-    openGraph({
-      mode: 'subset',
-      paperIds: filtered.map((p) => p.id),
-      selectedId: filtered[0]?.id ?? null,
-      title: 'Current View',
-    })
+    if (!filtered.length) { showToast('No visible papers to graph.', true); return }
+    openGraph({ mode: 'scope', title: 'Current View' })
+  }
+
+  const handleOpenCluster = () => {
+    if (!filtered.length) { showToast('No visible papers to cluster.', true); return }
+    openCluster({ paperIds: filtered.map((p) => p.id) })
   }
 
   const handleSaveFilter = () => {
@@ -64,6 +66,9 @@ export default function Toolbar() {
     saveCurrentFilter(name.trim())
     showToast('Saved smart filter.')
   }
+
+  const parseNum = (v) => { const n = parseInt(v, 10); return isNaN(n) ? null : n }
+  const parseFloat01 = (v) => { const n = parseFloat(v); return isNaN(n) ? null : Math.min(1, Math.max(0, n)) }
 
   return (
     <div id="toolbar">
@@ -86,7 +91,71 @@ export default function Toolbar() {
             {mode.charAt(0).toUpperCase() + mode.slice(1)}
           </button>
         ))}
+        <button
+          className={`filter-btn adv-filter-toggle${advFilterCount > 0 ? ' active' : ''}`}
+          onClick={() => setAdvOpen((v) => !v)}
+          title="Advanced filters"
+        >
+          Filters{advFilterCount > 0 ? ` (${advFilterCount})` : ''}
+        </button>
       </div>
+
+      {advOpen && (
+        <div id="advanced-filter-bar">
+          <div className="adv-filter-group">
+            <span className="adv-filter-label">Year</span>
+            <input
+              type="number"
+              className="adv-filter-input"
+              placeholder={yearBounds.min}
+              value={filterYearMin ?? ''}
+              onChange={(e) => setFilterYear(parseNum(e.target.value), filterYearMax)}
+            />
+            <span className="adv-filter-sep">–</span>
+            <input
+              type="number"
+              className="adv-filter-input"
+              placeholder={yearBounds.max}
+              value={filterYearMax ?? ''}
+              onChange={(e) => setFilterYear(filterYearMin, parseNum(e.target.value))}
+            />
+          </div>
+          <div className="adv-filter-group">
+            <span className="adv-filter-label">Citations</span>
+            <input
+              type="number"
+              className="adv-filter-input"
+              placeholder="min"
+              value={filterCitationMin ?? ''}
+              onChange={(e) => setFilterCitationMin(parseNum(e.target.value))}
+            />
+            <span className="adv-filter-sep">–</span>
+            <input
+              type="number"
+              className="adv-filter-input"
+              placeholder="max"
+              value={filterCitationMax ?? ''}
+              onChange={(e) => setFilterCitationMax(parseNum(e.target.value))}
+            />
+          </div>
+          {similarView && (
+            <div className="adv-filter-group">
+              <span className="adv-filter-label">Similarity ≥</span>
+              <input
+                type="range"
+                className="adv-filter-slider"
+                min="0" max="1" step="0.05"
+                value={filterSimilarityMin ?? 0}
+                onChange={(e) => setFilterSimilarityMin(parseFloat(e.target.value) || null)}
+              />
+              <span className="adv-filter-value">{filterSimilarityMin != null ? filterSimilarityMin.toFixed(2) : '—'}</span>
+            </div>
+          )}
+          {advFilterCount > 0 && (
+            <button className="adv-filter-clear" onClick={clearAdvancedFilters}>Clear ×</button>
+          )}
+        </div>
+      )}
 
       {tags.length > 0 && (
         <div id="tag-filter-bar">
@@ -114,21 +183,35 @@ export default function Toolbar() {
           <button id="btn-refresh-meta" onClick={handleRefreshMetadata} title="Refresh citations and embeddings">
             Refresh
           </button>
+          <button id="btn-open-jobs" onClick={() => openJobs()} title="Open job queue">
+            Queue
+          </button>
           <button id="btn-open-graph" onClick={handleOpenGraph} title="Graph current view">
             Graph
+          </button>
+          <button id="btn-open-cluster" onClick={handleOpenCluster} title="Cluster papers by similarity">
+            Cluster
           </button>
         </div>
         <div id="view-toggle">
           <button
-            className={`view-btn${viewMode === 'list' ? ' active' : ''}`}
-            onClick={() => setViewMode('list')}
+            className={`view-btn${workspaceMode === 'papers' && viewMode === 'list' ? ' active' : ''}`}
+            onClick={() => { setWorkspaceMode('papers'); setViewMode('list') }}
             title="List view"
           >☰</button>
           <button
-            className={`view-btn${viewMode === 'table' ? ' active' : ''}`}
-            onClick={() => setViewMode('table')}
+            className={`view-btn${workspaceMode === 'papers' && viewMode === 'table' ? ' active' : ''}`}
+            onClick={() => { setWorkspaceMode('papers'); setViewMode('table') }}
             title="Table view"
           >⊞</button>
+          <button
+            className={`view-btn${workspaceMode === 'graph' ? ' active' : ''}`}
+            onClick={() => {
+              if (workspaceMode === 'graph') closeGraph()
+              else handleOpenGraph()
+            }}
+            title="Graph view"
+          >◌</button>
         </div>
       </div>
 
@@ -147,7 +230,7 @@ export default function Toolbar() {
         </div>
       )}
 
-      {viewMode === 'table' && (
+      {workspaceMode === 'papers' && viewMode === 'table' && (
         <div id="col-picker-bar" ref={pickerRef}>
           <button
             id="btn-col-picker"

@@ -1,5 +1,10 @@
 import { useState, useEffect, useRef } from 'react'
 import useStore from '../store'
+import MarkdownPreview from './MarkdownPreview'
+import { handleMarkdownShortcut } from '../utils/markdownEditing'
+import useTextHistory from '../hooks/useTextHistory'
+import { openInDefaultApp } from '../utils/native'
+import { toBibTeXEntry } from '../utils/bibtex'
 
 function TagChip({ tag }) {
   return (
@@ -9,21 +14,126 @@ function TagChip({ tag }) {
   )
 }
 
+function RelationItem({ relation, groupName, onSelectPaper, onUpdateDescription, onRemoveRelation, showToast }) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(relation.description || '')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    setDraft(relation.description || '')
+    setEditing(false)
+    setSaving(false)
+  }, [relation.id, relation.description])
+
+  const saveDescription = async () => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await onUpdateDescription(relation.id, draft)
+      setEditing(false)
+      showToast(draft.trim() ? 'Relation description updated.' : 'Relation description cleared.')
+    } catch (error) {
+      showToast(error.message, true)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="related-relation-item">
+      <button
+        className="related-paper-link"
+        onClick={() => onSelectPaper(relation.paper.id)}
+        title={relation.paper.title}
+      >
+        {relation.paper.title}
+      </button>
+      <div className="related-relation-meta">
+        <span className="related-direction">{relation.direction === 'incoming' ? '← from' : '→ to'}</span>
+        {relation.paper.authors?.[0] || 'Unknown'} · {relation.paper.published_date || relation.paper.arxiv_id || '—'}
+      </div>
+      <div className="related-description-block">
+        <div className="related-description-label">Graph label</div>
+        {editing ? (
+          <div className="related-description-editor">
+            <input
+              type="text"
+              className="related-description-input"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setDraft(relation.description || '')
+                  setEditing(false)
+                }
+                if (e.key === 'Enter') saveDescription()
+              }}
+              placeholder="Short description shown on graph"
+              autoFocus
+            />
+            <button className="btn-secondary" onClick={saveDescription} disabled={saving}>
+              {saving ? 'Saving…' : 'Save'}
+            </button>
+            <button
+              className="btn-secondary"
+              onClick={() => {
+                setDraft(relation.description || '')
+                setEditing(false)
+              }}
+              disabled={saving}
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <div className="related-description-row">
+            <div className={`related-description-text${relation.description ? '' : ' empty'}`}>
+              {relation.description || 'No graph label yet.'}
+            </div>
+            <button className="btn-secondary" onClick={() => setEditing(true)}>
+              {relation.description ? 'Edit' : 'Add label'}
+            </button>
+          </div>
+        )}
+      </div>
+      <button
+        className="related-remove-btn"
+        onClick={async () => {
+          await onRemoveRelation(relation.id)
+          showToast(`Removed from ${groupName}.`)
+        }}
+        title={`Remove from ${groupName}`}
+      >
+        Remove
+      </button>
+    </div>
+  )
+}
+
 export default function PaperDetail({ paper }) {
   const {
     editingNotes, stopEditNotes, startEditNotes,
-    updatePaper, deletePaper, openTags, openSimilar, openGraph, showToast,
-    addToCollection, removeFromCollection, collections, refreshPaperMetadata, openRefreshLog,
+    updatePaper, deletePaper, openTags, openSimilarView, openGraph, showToast, recordOpen,
+    addToCollection, removeFromCollection, collections, refreshPaperMetadata, openJobs,
+    openRelatedTypePicker, openRelatedPicker, removePaperRelation, updatePaperRelation, selectPaper, openNotesModal,
   } = useStore()
 
-  const [notesVal, setNotesVal] = useState(paper.notes || '')
   const [editingCitation, setEditingCitation] = useState(false)
   const [citationCountVal, setCitationCountVal] = useState(String(paper.citation_count ?? 0))
   const [citationSourceVal, setCitationSourceVal] = useState(paper.citation_source || '')
   const notesRef = useRef(null)
+  const {
+    value: notesVal,
+    setValue: setNotesVal,
+    resetValue: resetNotesVal,
+    undo: undoNotes,
+    redo: redoNotes,
+    canUndo: canUndoNotes,
+    canRedo: canRedoNotes,
+  } = useTextHistory(paper.notes || '')
 
   // Sync notes value when paper changes
-  useEffect(() => { setNotesVal(paper.notes || '') }, [paper.id, paper.notes])
+  useEffect(() => { resetNotesVal(paper.notes || '') }, [paper.id, paper.notes])
   useEffect(() => {
     setCitationCountVal(String(paper.citation_count ?? 0))
     setCitationSourceVal(paper.citation_source || '')
@@ -56,15 +166,38 @@ export default function PaperDetail({ paper }) {
   const handleRefreshMetadata = async () => {
     try {
       const result = await refreshPaperMetadata(paper.id)
-      openRefreshLog(result)
-      const parts = [`${result.citations_updated} citation updates`]
-      if (result.embeddings_enabled) {
-        parts.push(`${result.embeddings_created} embeddings created`)
-      }
-      showToast(parts.join(' · '))
+      openJobs(result.citation_jobs?.[0]?.id ?? result.embedding_jobs?.[0]?.id ?? null)
+      showToast(`Queued ${result.queued} jobs.`)
     } catch (e) {
       showToast(e.message, true)
     }
+  }
+
+  const handleCopyBibTeX = async () => {
+    const entry = toBibTeXEntry(paper)
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(entry)
+      } else {
+        const textarea = document.createElement('textarea')
+        textarea.value = entry
+        textarea.setAttribute('readonly', '')
+        textarea.style.position = 'fixed'
+        textarea.style.opacity = '0'
+        document.body.appendChild(textarea)
+        textarea.select()
+        document.execCommand('copy')
+        document.body.removeChild(textarea)
+      }
+      showToast('Copied BibTeX reference.')
+    } catch (error) {
+      showToast(error?.message || 'Failed to copy BibTeX reference.', true)
+    }
+  }
+
+  const handleOpenScholar = async () => {
+    const params = new URLSearchParams({ q: paper.title || '' })
+    await openInDefaultApp(`https://scholar.google.com/scholar?${params.toString()}`)
   }
 
   const saveCitation = async () => {
@@ -86,11 +219,23 @@ export default function PaperDetail({ paper }) {
       <div id="detail-header">
         <div id="detail-meta">arXiv:{paper.arxiv_id}</div>
         <div id="detail-actions">
-          <button className="btn-pdf" onClick={() => window.open(paper.pdf_url, '_blank')} title="Open PDF (p)">PDF</button>
-          <button onClick={() => window.open(paper.url, '_blank')} title="Abstract page (Enter)">Abstract</button>
+          <button
+            className="btn-pdf"
+            onClick={async () => {
+              await openInDefaultApp(paper.pdf_url)
+              recordOpen(paper, 'pdf')
+            }}
+            title="Open PDF (p)"
+          >
+            PDF
+          </button>
+          <button onClick={() => { window.open(paper.url, '_blank'); recordOpen(paper, 'abstract') }} title="Open abstract page">Abstract</button>
           <button onClick={handleRefreshMetadata} title="Refresh metadata">Refresh</button>
-          <button onClick={() => openSimilar(paper)} title="Similar papers (s)">Similar</button>
-          <button onClick={() => openGraph({ mode: 'paper', paper, title: paper.title })} title="Graph view">Graph</button>
+          <button onClick={handleCopyBibTeX} title="Copy BibTeX reference">Copy BibTeX</button>
+          <button onClick={handleOpenScholar} title="Search this title on Google Scholar">Scholar</button>
+          <button onClick={() => openSimilarView(paper)} title="Similar papers (s)">Similar</button>
+          <button onClick={() => openRelatedTypePicker(paper)} title="Add related paper">Add Related</button>
+          <button onClick={() => openGraph({ mode: 'paper', paperId: paper.id, title: paper.title, selectedPaperId: paper.id })} title="Graph view">Graph</button>
           <button
             className={paper.read ? 'is-read' : ''}
             onClick={handleToggleRead}
@@ -114,10 +259,17 @@ export default function PaperDetail({ paper }) {
         <div id="detail-citation-source">Source: {paper.citation_source}</div>
       )}
       {paper.citation_last_refreshed && (
-        <div id="detail-citation-refresh">Last refresh: {paper.citation_last_refreshed.slice(0, 19).replace('T', ' ')}</div>
-      )}
-      {paper.citation_refresh_error && (
-        <div id="detail-citation-error">Citation refresh error: {paper.citation_refresh_error}</div>
+        <div id="detail-citation-refresh">
+          Last refresh: {paper.citation_last_refreshed.slice(0, 19).replace('T', ' ')}
+          {paper.citation_refresh_error && (
+            <span
+              className="detail-inline-notice"
+              title={paper.citation_refresh_error}
+            >
+              Issue
+            </span>
+          )}
+        </div>
       )}
       <div id="detail-citation-edit">
         {editingCitation ? (
@@ -148,6 +300,92 @@ export default function PaperDetail({ paper }) {
         <button className="add-tag-btn" onClick={() => openTags({ mode: 'single', paperId: paper.id })}>+ tag</button>
       </div>
 
+      {/* Notes */}
+      <div className="detail-section">
+        <div className="detail-section-label">
+          Notes <span className="hint-small">(Enter to edit, e for overlay, Cmd+Enter to save)</span>
+          <button className="notes-expand-btn" onClick={() => openNotesModal(paper.id)} title="Open notes overlay">&#x26F6;</button>
+        </div>
+        {editingNotes ? (
+          <textarea
+            ref={notesRef}
+            id="detail-notes-editor"
+            value={notesVal}
+            onChange={(e) => setNotesVal(e.target.value)}
+            onBlur={saveNotes}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+                e.preventDefault()
+                if (e.shiftKey) {
+                  if (canRedoNotes) redoNotes()
+                } else if (canUndoNotes) {
+                  undoNotes()
+                }
+                return
+              }
+              if (handleMarkdownShortcut(e, notesRef.current, setNotesVal)) return
+              if (e.key === 'Escape') saveNotes()
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveNotes()
+            }}
+            placeholder="Add notes..."
+          />
+        ) : (
+          <div
+            id="detail-notes"
+            className="markdown-body"
+            style={{ color: paper.notes ? 'var(--text2)' : 'var(--text3)' }}
+            onClick={startEditNotes}
+          >
+            {paper.notes
+              ? <MarkdownPreview>{paper.notes}</MarkdownPreview>
+              : '(no notes - press Enter to edit, or e for overlay)'}
+          </div>
+        )}
+      </div>
+
+      {/* Related */}
+      <div className="detail-section">
+        <div className="detail-section-label">
+          Related <span className="hint-small">manual relation networks</span>
+        </div>
+        <div className="related-groups">
+          {paper.related_groups?.map((group) => (
+            <div key={group.id} className="related-group-card">
+              <div className="related-group-header">
+                <div className="related-group-title">
+                  <span className="related-type-dot" style={{ background: group.color }} />
+                  <span>{group.name}</span>
+                  <span className="hint-small">{group.relations.length}</span>
+                </div>
+                <button className="btn-secondary" onClick={() => openRelatedPicker(paper, group)}>Add</button>
+              </div>
+              <div className="related-relation-list">
+                {group.relations.map((relation) => (
+                  <RelationItem
+                    key={relation.id}
+                    relation={relation}
+                    groupName={group.name}
+                    onSelectPaper={selectPaper}
+                    onUpdateDescription={(relationId, description) => updatePaperRelation(paper.id, relationId, { description })}
+                    onRemoveRelation={(relationId) => removePaperRelation(paper.id, relationId)}
+                    showToast={showToast}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+          {!paper.related_groups?.length && (
+            <div className="hint-small">No related papers yet. Use "Add Related" to create a relation network and attach papers.</div>
+          )}
+        </div>
+      </div>
+
+      {/* Abstract */}
+      <div className="detail-section">
+        <div className="detail-section-label">Abstract</div>
+        <div id="detail-abstract">{paper.abstract}</div>
+      </div>
+
       {/* Collections */}
       {collections.length > 0 && (
         <div id="detail-collections">
@@ -171,41 +409,6 @@ export default function PaperDetail({ paper }) {
           </div>
         </div>
       )}
-
-      {/* Abstract */}
-      <div className="detail-section">
-        <div className="detail-section-label">Abstract</div>
-        <div id="detail-abstract">{paper.abstract}</div>
-      </div>
-
-      {/* Notes */}
-      <div className="detail-section">
-        <div className="detail-section-label">
-          Notes <span className="hint-small">(e to edit)</span>
-        </div>
-        {editingNotes ? (
-          <textarea
-            ref={notesRef}
-            id="detail-notes-editor"
-            value={notesVal}
-            onChange={(e) => setNotesVal(e.target.value)}
-            onBlur={saveNotes}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') saveNotes()
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveNotes()
-            }}
-            placeholder="Add notes…"
-          />
-        ) : (
-          <div
-            id="detail-notes"
-            style={{ color: paper.notes ? 'var(--text2)' : 'var(--text3)' }}
-            onClick={startEditNotes}
-          >
-            {paper.notes || '(no notes — click or press e to edit)'}
-          </div>
-        )}
-      </div>
     </div>
   )
 }

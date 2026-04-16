@@ -1,4 +1,5 @@
 import useStore from '../store'
+import { toBibTeXEntry } from '../utils/bibtex'
 
 function downloadText(filename, content, mimeType) {
   const blob = new Blob([content], { type: mimeType })
@@ -17,31 +18,10 @@ function escapeCsv(value) {
   return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 
-function toBibTeXKey(paper) {
-  const author = (paper.authors?.[0] || 'paper').split(/\s+/).pop()?.toLowerCase() || 'paper'
-  const year = (paper.published_date || '').slice(0, 4) || 'nodate'
-  const suffix = (paper.arxiv_id || paper.id).toString().replaceAll('.', '')
-  return `${author}${year}${suffix}`
-}
-
-function toBibTeXEntry(paper) {
-  const authors = (paper.authors || []).join(' and ')
-  const year = (paper.published_date || '').slice(0, 4)
-  const citationNote = paper.citation_source ? `  note = {Citations: ${paper.citation_count ?? 0} (${paper.citation_source})},\n` : ''
-  return `@misc{${toBibTeXKey(paper)},
-  title = {${paper.title || ''}},
-  author = {${authors}},
-  year = {${year}},
-  eprint = {${paper.arxiv_id || ''}},
-  archivePrefix = {arXiv},
-  url = {${paper.url || ''}},
-${citationNote}}`
-}
-
 export default function BatchDetail({ papers }) {
   const {
     openTags,
-    openRefreshLog,
+    openJobs,
     collections,
     batchSetCollection,
     batchMoveToCollection,
@@ -90,30 +70,9 @@ export default function BatchDetail({ papers }) {
 
   const handleRefreshMetadata = async () => {
     try {
-      const logs = []
-      let citationsUpdated = 0
-      let embeddingsCreated = 0
-      let embeddingsEnabled = false
-
-      for (const paper of papers) {
-        const result = await refreshPaperMetadata(paper.id)
-        citationsUpdated += result.citations_updated || 0
-        embeddingsCreated += result.embeddings_created || 0
-        embeddingsEnabled = embeddingsEnabled || !!result.embeddings_enabled
-        if (Array.isArray(result.logs)) logs.push(...result.logs)
-      }
-
-      openRefreshLog({
-        total: papers.length,
-        citations_updated: citationsUpdated,
-        embeddings_created: embeddingsCreated,
-        embeddings_enabled: embeddingsEnabled,
-        logs,
-      })
-
-      const parts = [`${citationsUpdated} citation updates`]
-      if (embeddingsEnabled) parts.push(`${embeddingsCreated} embeddings created`)
-      showToast(parts.join(' · '))
+      const result = await refreshPaperMetadata(papers.map((p) => p.id))
+      openJobs(result.citation_jobs?.[0]?.id ?? result.embedding_jobs?.[0]?.id ?? null)
+      showToast(`Queued ${result.queued} jobs.`)
     } catch (e) {
       showToast(e.message, true)
     }

@@ -48,7 +48,7 @@ def extract_arxiv_id(url_or_id: str) -> str | None:
     return None
 
 
-async def fetch_paper(arxiv_id: str) -> dict:
+async def fetch_paper(arxiv_id: str, *, include_citation_count: bool = True) -> dict:
     """Fetch paper metadata from arXiv API."""
     url = f"https://export.arxiv.org/api/query?id_list={arxiv_id}&max_results=1"
     async with httpx.AsyncClient(timeout=15) as client:
@@ -73,10 +73,12 @@ async def fetch_paper(arxiv_id: str) -> dict:
                 break
 
         published = entry.get("published", "")[:10]  # YYYY-MM-DD
-        try:
-            citation_count = await fetch_citation_count(client, canonical_id)
-        except Exception:
-            citation_count = 0
+        citation_count = 0
+        if include_citation_count:
+            try:
+                citation_count = await fetch_citation_count(client, canonical_id)
+            except Exception:
+                citation_count = 0
 
         return {
             "arxiv_id": canonical_id,

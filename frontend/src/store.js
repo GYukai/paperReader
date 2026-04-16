@@ -3,13 +3,45 @@ import { persist } from 'zustand/middleware'
 import * as api from './api'
 import { COLUMN_DEFS, DEFAULT_COLUMN_WIDTHS, DEFAULT_VISIBLE_COLS } from './constants'
 
+const _inflight = new Map()
+function dedupedRequest(key, fn) {
+  if (_inflight.has(key)) return _inflight.get(key)
+  const promise = fn().finally(() => _inflight.delete(key))
+  _inflight.set(key, promise)
+  return promise
+}
+
+function replacePaper(items, updated) {
+  return items.map((paper) => (paper.id === updated.id ? updated : paper))
+}
+
+function jobAffectsPapers(job) {
+  return ['add_paper', 'citation_refresh', 'embedding_sync'].includes(job.job_type)
+}
+
+function jobStateSignature(job) {
+  return `${job.id}:${job.status}:${job.updated_at}`
+}
+
 // Helper: filter papers based on current filter state
-export function filterPapers(papers, { filterMode, filterTagId, activeCollectionId }) {
+export function filterPapers(papers, {
+  filterMode, filterTagId, activeCollectionId,
+  filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
+} = {}) {
   return papers.filter((p) => {
     if (filterMode === 'read' && !p.read) return false
     if (filterMode === 'unread' && p.read) return false
-    if (filterTagId !== null && !p.tags.some((t) => t.id === filterTagId)) return false
-    if (activeCollectionId !== null && !p.collections?.some((c) => c.id === activeCollectionId)) return false
+    if (filterTagId != null && !p.tags.some((t) => t.id === filterTagId)) return false
+    if (activeCollectionId != null && !p.collections?.some((c) => c.id === activeCollectionId)) return false
+    if (filterYearMin != null || filterYearMax != null) {
+      const year = p.published_date ? parseInt(p.published_date.slice(0, 4), 10) : null
+      if (year == null) return false
+      if (filterYearMin != null && year < filterYearMin) return false
+      if (filterYearMax != null && year > filterYearMax) return false
+    }
+    if (filterCitationMin != null && (p.citation_count ?? 0) < filterCitationMin) return false
+    if (filterCitationMax != null && (p.citation_count ?? 0) > filterCitationMax) return false
+    if (filterSimilarityMin != null && p.normalized_similarity != null && p.normalized_similarity < filterSimilarityMin) return false
     return true
   })
 }
@@ -18,7 +50,9 @@ const useStore = create(
   persist(
     (set, get) => ({
       // ── Persisted view prefs ──────────────────────────────────────
+      workspaceMode: 'papers',
       viewMode: 'list',
+      paperViewBeforeGraph: 'list',
       visibleCols: DEFAULT_VISIBLE_COLS,
       columnWidths: DEFAULT_COLUMN_WIDTHS,
       sortCol: 'added',
@@ -26,11 +60,22 @@ const useStore = create(
       sidebarWidth: 220,
       listPanelWidth: 360,
       savedFilters: [],
+      // tagSlots: { "1": tagId|null, ..., "9": tagId|null } — null means fallback to array index
+      tagSlots: {},
+      // recentOpens: last 20 paper opens (pdf or abstract), most recent first
+      recentOpens: [],
+      // graphXAxis: what drives the graph X axis
+      graphXAxis: 'time',  // 'time' | 'embedding'
+      graphYAxis: 'embedding', // 'embedding' | 'manual'
+      lastRelationTypeId: null,
+      graphViewStates: {},
+      graphLinkFilters: {},
 
       // ── Runtime data ──────────────────────────────────────────────
       papers: [],
       tags: [],
       collections: [],
+      relationTypes: [],
       selectedId: null,
       selectedIds: [],
       selectionAnchorId: null,
@@ -38,15 +83,30 @@ const useStore = create(
       filterMode: 'all',
       filterTagId: null,
       query: '',
+      filterYearMin: null,
+      filterYearMax: null,
+      filterCitationMin: null,
+      filterCitationMax: null,
+      filterSimilarityMin: null,
+
+      // ── Similar view ────────────────────────────────────────────────
+      similarView: null,  // null | { referencePaper, originalPapers, originalViewMode, originalSortCol, originalSortDir, originalVisibleCols }
 
       // ── Modal states ──────────────────────────────────────────────
       addOpen: false,
       tagsModalPaper: null,
       importOpen: false,
-      similarPaper: null,
-      graphView: null,
-      refreshLog: null,
+      relatedTypePicker: null,
+      graphView: { mode: 'scope', title: 'Current View', collectionId: null, selectedPaperId: null, paperId: null },
+      clusterView: null,
+      jobsOpen: false,
+      selectedJobId: null,
+      jobs: [],
+      jobsSignature: '',
       helpOpen: false,
+      tagOverlayOpen: false,
+      settingsOpen: false,
+      notesModalPaperId: null,
 
       // ── Toast ─────────────────────────────────────────────────────
       toastMsg: null,
@@ -55,7 +115,12 @@ const useStore = create(
       editingNotes: false,
 
       // ── View actions ──────────────────────────────────────────────
-      setViewMode: (viewMode) => set({ viewMode }),
+      setWorkspaceMode: (workspaceMode) => set({ workspaceMode }),
+      setViewMode: (viewMode) =>
+        set((s) => ({
+          viewMode,
+          paperViewBeforeGraph: s.workspaceMode === 'papers' ? viewMode : s.paperViewBeforeGraph,
+        })),
       setSidebarWidth: (sidebarWidth) => set({ sidebarWidth }),
       setListPanelWidth: (listPanelWidth) => set({ listPanelWidth }),
       setColumnWidth: (colId, width) =>
@@ -110,9 +175,42 @@ const useStore = create(
         }),
       clearSelection: () => set({ selectedId: null, selectedIds: [], selectionAnchorId: null, editingNotes: false }),
       setActiveCollection: (id) => set({ activeCollectionId: id, selectedId: null, selectedIds: [], selectionAnchorId: null }),
+      setGraphXAxis: (graphXAxis) => set({ graphXAxis }),
+      setGraphYAxis: (graphYAxis) => set({ graphYAxis }),
+      rememberGraphViewState: (graphKey, nextState) =>
+        set((s) => {
+          const key = String(graphKey)
+          const prevState = s.graphViewStates[key] ?? null
+          const mergedState = {
+            selectedId: nextState.selectedId ?? null,
+            zoom: nextState.zoom ?? 1,
+            pan: nextState.pan ?? { x: 0, y: 0 },
+            graphXAxis: nextState.graphXAxis ?? s.graphXAxis,
+            graphYAxis: nextState.graphYAxis ?? s.graphYAxis,
+          }
+          if (JSON.stringify(prevState) === JSON.stringify(mergedState)) return {}
+          return {
+            graphViewStates: {
+              ...s.graphViewStates,
+              [key]: mergedState,
+            },
+          }
+        }),
+      setGraphLinkFilter: (filterId, enabled) =>
+        set((s) => ({
+          graphLinkFilters: {
+            ...s.graphLinkFilters,
+            [filterId]: enabled,
+          },
+        })),
       setFilterMode: (filterMode) => set({ filterMode }),
       setFilterTagId: (filterTagId) => set({ filterTagId }),
       setQuery: (query) => set({ query }),
+      setFilterYear: (min, max) => set({ filterYearMin: min, filterYearMax: max }),
+      setFilterCitationMin: (v) => set({ filterCitationMin: v }),
+      setFilterCitationMax: (v) => set({ filterCitationMax: v }),
+      setFilterSimilarityMin: (v) => set({ filterSimilarityMin: v }),
+      clearAdvancedFilters: () => set({ filterYearMin: null, filterYearMax: null, filterCitationMin: null, filterCitationMax: null, filterSimilarityMin: null }),
       saveCurrentFilter: (name) =>
         set((s) => {
           const filter = {
@@ -121,13 +219,12 @@ const useStore = create(
             filterMode: s.filterMode,
             filterTagId: s.filterTagId,
             activeCollectionId: s.activeCollectionId,
+            filterYearMin: s.filterYearMin,
+            filterYearMax: s.filterYearMax,
+            filterCitationMin: s.filterCitationMin,
+            filterCitationMax: s.filterCitationMax,
           }
-          return {
-            savedFilters: [
-              ...s.savedFilters.filter((item) => item.name !== name),
-              filter,
-            ],
-          }
+          return { savedFilters: [...s.savedFilters.filter((item) => item.name !== name), filter] }
         }),
       applySavedFilter: (name) =>
         set((s) => {
@@ -138,6 +235,10 @@ const useStore = create(
             filterMode: filter.filterMode,
             filterTagId: filter.filterTagId,
             activeCollectionId: filter.activeCollectionId,
+            filterYearMin: filter.filterYearMin ?? null,
+            filterYearMax: filter.filterYearMax ?? null,
+            filterCitationMin: filter.filterCitationMin ?? null,
+            filterCitationMax: filter.filterCitationMax ?? null,
             selectedId: null,
             selectedIds: [],
             selectionAnchorId: null,
@@ -175,16 +276,177 @@ const useStore = create(
       closeTags: () => set({ tagsModalPaper: null }),
       openImport: () => set({ importOpen: true }),
       closeImport: () => set({ importOpen: false }),
-      openSimilar: (paper) => set({ similarPaper: paper }),
-      closeSimilar: () => set({ similarPaper: null }),
-      openGraph: (graphView) => set({ graphView }),
-      closeGraph: () => set({ graphView: null }),
-      openRefreshLog: (refreshLog) => set({ refreshLog }),
-      closeRefreshLog: () => set({ refreshLog: null }),
+      openSimilarView: async (paper) => {
+        const s = get()
+        set({
+          similarView: {
+            mode: 'similar',
+            referencePaper: paper,
+            originalPapers: s.papers,
+            originalViewMode: s.viewMode,
+            originalSortCol: s.sortCol,
+            originalSortDir: s.sortDir,
+            originalVisibleCols: s.visibleCols,
+            originalSelectedId: s.selectedId,
+            originalSelectedIds: s.selectedIds,
+            isLoading: true,
+            error: null,
+          },
+          papers: [],
+          viewMode: 'table',
+          sortCol: 'raw_similarity',
+          sortDir: 'desc',
+          visibleCols: ['index', 'raw_similarity', 'normalized_similarity', 'title', 'authors', 'date', 'citations', 'tags'],
+          selectedId: null,
+          selectedIds: [],
+          selectionAnchorId: null,
+        })
+        try {
+          const results = await dedupedRequest(`similar:${paper.id}`, () => api.getSimilar(paper.id))
+          set((state) => {
+            if (!state.similarView || state.similarView.referencePaper.id !== paper.id || state.similarView.mode !== 'similar') return {}
+            return {
+              papers: results.items ?? [],
+              similarView: { ...state.similarView, isLoading: false, error: null, pendingEmbeddings: results.pending_embeddings ?? 0 },
+            }
+          })
+        } catch (error) {
+          set((state) => {
+            if (!state.similarView || state.similarView.referencePaper.id !== paper.id || state.similarView.mode !== 'similar') return {}
+            return {
+              papers: [],
+              similarView: { ...state.similarView, isLoading: false, error: error.message },
+            }
+          })
+        }
+      },
+      closeSimilarView: () => {
+        const s = get()
+        if (!s.similarView) return
+        set({
+          papers: s.similarView.originalPapers,
+          viewMode: s.similarView.originalViewMode,
+          sortCol: s.similarView.originalSortCol,
+          sortDir: s.similarView.originalSortDir,
+          visibleCols: s.similarView.originalVisibleCols,
+          similarView: null,
+          selectedId: s.similarView.originalSelectedId,
+          selectedIds: s.similarView.originalSelectedIds,
+          selectionAnchorId: s.similarView.originalSelectedIds[0] ?? s.similarView.originalSelectedId,
+        })
+      },
+      openRelatedTypePicker: (paper) => set({ relatedTypePicker: { paper } }),
+      closeRelatedTypePicker: () => set({ relatedTypePicker: null }),
+      openRelatedPicker: async (paper, relationType) => {
+        const s = get()
+        const existingIds = new Set(
+          (s.papers.find((candidate) => candidate.id === paper.id)?.related_groups ?? [])
+            .flatMap((group) => group.relations)
+            .filter((relation) => relation.paper?.id != null)
+            .map((relation) => relation.paper.id)
+        )
+        set({
+          relatedTypePicker: null,
+          lastRelationTypeId: relationType.id,
+          similarView: {
+            mode: 'add_related',
+            referencePaper: paper,
+            relationType,
+            originalPapers: s.papers,
+            originalViewMode: s.viewMode,
+            originalSortCol: s.sortCol,
+            originalSortDir: s.sortDir,
+            originalVisibleCols: s.visibleCols,
+            originalSelectedId: s.selectedId,
+            originalSelectedIds: s.selectedIds,
+            isLoading: true,
+            error: null,
+          },
+          papers: [],
+          viewMode: 'table',
+          sortCol: 'raw_similarity',
+          sortDir: 'desc',
+          visibleCols: ['index', 'raw_similarity', 'normalized_similarity', 'title', 'authors', 'date', 'citations', 'tags'],
+          selectedId: null,
+          selectedIds: [],
+          selectionAnchorId: null,
+        })
+        try {
+          const results = await dedupedRequest(`related:${paper.id}`, () => api.getSimilar(paper.id))
+          set((state) => {
+            if (
+              !state.similarView ||
+              state.similarView.referencePaper.id !== paper.id ||
+              state.similarView.mode !== 'add_related' ||
+              state.similarView.relationType.id !== relationType.id
+            ) return {}
+            return {
+              papers: (results.items ?? []).map((item) => ({
+                ...item,
+                relation_exists: existingIds.has(item.id),
+              })),
+              similarView: { ...state.similarView, isLoading: false, error: null, pendingEmbeddings: results.pending_embeddings ?? 0 },
+            }
+          })
+        } catch (error) {
+          set((state) => {
+            if (
+              !state.similarView ||
+              state.similarView.referencePaper.id !== paper.id ||
+              state.similarView.mode !== 'add_related' ||
+              state.similarView.relationType.id !== relationType.id
+            ) return {}
+            return {
+              papers: [],
+              similarView: { ...state.similarView, isLoading: false, error: error.message },
+            }
+          })
+        }
+      },
+      openGraph: (graphView) =>
+        set((s) => ({
+          workspaceMode: 'graph',
+          paperViewBeforeGraph: s.workspaceMode === 'papers' ? s.viewMode : s.paperViewBeforeGraph,
+          graphView: {
+            mode: graphView.mode ?? 'scope',
+            title: graphView.title ?? 'Current View',
+            paperId: graphView.paperId ?? graphView.paper?.id ?? null,
+            selectedPaperId: graphView.selectedPaperId ?? graphView.paperId ?? graphView.paper?.id ?? null,
+            collectionId: graphView.collectionId ?? s.activeCollectionId ?? null,
+          },
+        })),
+      closeGraph: () =>
+        set((s) => ({
+          workspaceMode: 'papers',
+          viewMode: s.paperViewBeforeGraph ?? s.viewMode,
+        })),
+      openJobs: (selectedJobId = null) => set({ jobsOpen: true, selectedJobId }),
+      closeJobs: () => set({ jobsOpen: false }),
+      selectJob: (selectedJobId) => set({ selectedJobId }),
       openHelp: () => set({ helpOpen: true }),
       closeHelp: () => set({ helpOpen: false }),
+      openCluster: (clusterView) => set({ clusterView }),
+      closeCluster: () => set({ clusterView: null }),
+      openTagOverlay: () => set({ tagOverlayOpen: true }),
+      closeTagOverlay: () => set({ tagOverlayOpen: false }),
+      openSettings: () => set({ settingsOpen: true }),
+      closeSettings: () => set({ settingsOpen: false }),
+      openNotesModal: (paperId) => set({ notesModalPaperId: paperId }),
+      closeNotesModal: () => set({ notesModalPaperId: null }),
+      setTagSlot: (digit, tagId) => set((s) => ({ tagSlots: { ...s.tagSlots, [String(digit)]: tagId ?? null } })),
       closeAllModals: () =>
-        set({ addOpen: false, tagsModalPaper: null, importOpen: false, similarPaper: null, graphView: null, refreshLog: null, helpOpen: false }),
+        set({ addOpen: false, tagsModalPaper: null, importOpen: false, relatedTypePicker: null, clusterView: null, jobsOpen: false, helpOpen: false, tagOverlayOpen: false, settingsOpen: false, notesModalPaperId: null }),
+
+      // ── Recent opens ──────────────────────────────────────────────
+      recordOpen: (paper, type) => {
+        if (!paper) return
+        const url = type === 'pdf' ? paper.pdf_url : paper.url
+        if (!url) return
+        const entry = { paperId: paper.id, title: paper.title, url, type, openedAt: new Date().toISOString() }
+        set((s) => ({
+          recentOpens: [entry, ...s.recentOpens.filter((e) => !(e.paperId === paper.id && e.type === type))].slice(0, 20),
+        }))
+      },
 
       // ── Toast ─────────────────────────────────────────────────────
       showToast: (text, isError = false) => {
@@ -198,8 +460,10 @@ const useStore = create(
 
       // ── API: papers ───────────────────────────────────────────────
       loadPapers: async () => {
+        if (get().similarView) return  // Don't reload while in similar view
         const { query, activeCollectionId } = get()
-        const papers = await api.getPapers(query, activeCollectionId)
+        const res = await api.getPapers(query, activeCollectionId)
+        const papers = res.papers
         set((s) => {
           const nextSelectedIds = s.selectedIds.filter((id) => papers.some((p) => p.id === id))
           const nextSelectedId = nextSelectedIds.includes(s.selectedId) ? s.selectedId : (nextSelectedIds[nextSelectedIds.length - 1] ?? null)
@@ -212,30 +476,51 @@ const useStore = create(
         })
       },
 
-      addPaper: async (url) => {
-        const { paper, created } = await api.addPaper(url)
-        set((s) => {
-          const exists = s.papers.some((p) => p.id === paper.id)
-          const nextPapers = exists ? s.papers.map((p) => (p.id === paper.id ? paper : p)) : [paper, ...s.papers]
-          return {
-            papers: nextPapers,
-            selectedId: paper.id,
-            selectedIds: [paper.id],
-            selectionAnchorId: paper.id,
-          }
+      loadJobs: async () => {
+        const res = await api.getJobs()
+        const jobs = res.jobs ?? []
+        const nextSignature = jobs.map(jobStateSignature).join('|')
+        const prevJobs = get().jobs
+        const changedRelevantJob = jobs.some((job) => {
+          const prev = prevJobs.find((item) => item.id === job.id)
+          return jobAffectsPapers(job)
+            && ['completed', 'failed'].includes(job.status)
+            && (!prev || prev.status !== job.status)
         })
-        return { paper, created }
+        set((s) => ({
+          jobs,
+          jobsSignature: nextSignature,
+          selectedJobId: s.selectedJobId ?? jobs[0]?.id ?? null,
+        }))
+        if (changedRelevantJob) {
+          await get().loadPapers()
+        }
+      },
+
+      addPaper: async (url) => {
+        const result = await api.addPaper(url)
+        await get().loadJobs()
+        return result
       },
 
       refreshPaperMetadata: async (id = null) => {
         const result = await api.refreshPaperMetadata(id)
-        await get().loadPapers()
+        await get().loadJobs()
         return result
+      },
+
+      retryJob: async (id) => {
+        const job = await api.retryJob(id)
+        await get().loadJobs()
+        return job
       },
 
       updatePaper: async (id, data) => {
         const updated = await api.updatePaper(id, data)
-        set((s) => ({ papers: s.papers.map((p) => (p.id === id ? updated : p)) }))
+        set((s) => ({
+          papers: replacePaper(s.papers, updated),
+          similarView: s.similarView ? { ...s.similarView, originalPapers: replacePaper(s.similarView.originalPapers, updated) } : null,
+        }))
         // Sync tagsModalPaper if open for this paper
         if (get().tagsModalPaper?.mode === 'single' && get().tagsModalPaper?.paperId === id) {
           set({ tagsModalPaper: { mode: 'single', paperId: id } })
@@ -254,6 +539,16 @@ const useStore = create(
           const paper = papersById[paperId]
           const merged = Array.from(new Set([...(paper?.tags.map((tag) => tag.id) ?? []), ...tagIds]))
           return api.updatePaper(paperId, { tag_ids: merged })
+        }))
+        await get().loadPapers()
+      },
+
+      batchRemoveTag: async (paperIds, tagId) => {
+        const papersById = Object.fromEntries(get().papers.map((paper) => [paper.id, paper]))
+        await Promise.all(paperIds.map((paperId) => {
+          const paper = papersById[paperId]
+          const remaining = (paper?.tags.map((tag) => tag.id) ?? []).filter((id) => id !== tagId)
+          return api.updatePaper(paperId, { tag_ids: remaining })
         }))
         await get().loadPapers()
       },
@@ -286,7 +581,10 @@ const useStore = create(
 
       removeFromCollection: async (paperId, colId) => {
         const updated = await api.removeFromCollection(paperId, colId)
-        set((s) => ({ papers: s.papers.map((p) => (p.id === paperId ? updated : p)) }))
+        set((s) => ({
+          papers: replacePaper(s.papers, updated),
+          similarView: s.similarView ? { ...s.similarView, originalPapers: replacePaper(s.similarView.originalPapers, updated) } : null,
+        }))
         return updated
       },
 
@@ -323,8 +621,82 @@ const useStore = create(
         return tag
       },
 
+      updateTag: async (id, data) => {
+        const tag = await api.updateTag(id, data)
+        set((s) => ({ tags: s.tags.map((t) => (t.id === tag.id ? tag : t)) }))
+        return tag
+      },
+
+      deleteTag: async (id) => {
+        await api.deleteTag(id)
+        set((s) => ({
+          tags: s.tags.filter((t) => t.id !== id),
+          // clear this tag from any slot assignments
+          tagSlots: Object.fromEntries(
+            Object.entries(s.tagSlots).map(([k, v]) => [k, v === id ? null : v])
+          ),
+        }))
+      },
+
       // ── API: collections ──────────────────────────────────────────
       loadCollections: async () => set({ collections: await api.getCollections() }),
+
+      // ── API: relation types / relations ───────────────────────────
+      loadRelationTypes: async () => set({ relationTypes: await api.getRelationTypes() }),
+
+      createRelationType: async (name, color = null) => {
+        const relationType = await api.createRelationType(name, color)
+        set((s) => ({
+          relationTypes: [...s.relationTypes.filter((item) => item.id !== relationType.id), relationType]
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        }))
+        return relationType
+      },
+
+      updateRelationType: async (id, data) => {
+        const rt = await api.updateRelationType(id, data)
+        set((s) => ({
+          relationTypes: s.relationTypes.map((item) => (item.id === rt.id ? rt : item))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        }))
+        return rt
+      },
+
+      deleteRelationType: async (id) => {
+        await api.deleteRelationType(id)
+        set((s) => ({ relationTypes: s.relationTypes.filter((item) => item.id !== id) }))
+      },
+
+      addPaperRelation: async (paperId, relationTypeId, targetPaperId) => {
+        const result = await api.createPaperRelation(paperId, { relation_type_id: relationTypeId, target_paper_id: targetPaperId })
+        const updated = result.paper
+        set((s) => ({
+          lastRelationTypeId: relationTypeId,
+          papers: s.similarView?.mode === 'add_related'
+            ? s.papers.map((paper) => (paper.id === targetPaperId ? { ...paper, relation_exists: true } : paper))
+            : replacePaper(s.papers, updated),
+          similarView: s.similarView ? { ...s.similarView, originalPapers: replacePaper(s.similarView.originalPapers, updated) } : null,
+        }))
+        return result
+      },
+
+      updatePaperRelation: async (paperId, relationId, data) => {
+        const updated = await api.updatePaperRelation(paperId, relationId, data)
+        set((s) => ({
+          papers: replacePaper(s.papers, updated),
+          similarView: s.similarView ? { ...s.similarView, originalPapers: replacePaper(s.similarView.originalPapers, updated) } : null,
+        }))
+        return updated
+      },
+
+      removePaperRelation: async (paperId, relationId) => {
+        const updated = await api.deletePaperRelation(paperId, relationId)
+        set((s) => ({
+          papers: replacePaper(s.papers, updated),
+          similarView: s.similarView ? { ...s.similarView, originalPapers: replacePaper(s.similarView.originalPapers, updated) } : null,
+        }))
+        return updated
+      },
 
       createCollection: async (name, color, parentId = null) => {
         const col = await api.createCollection(name, color, parentId)
@@ -349,7 +721,9 @@ const useStore = create(
     {
       name: 'pr_view',
       partialize: (s) => ({
+        workspaceMode: s.workspaceMode,
         viewMode: s.viewMode,
+        paperViewBeforeGraph: s.paperViewBeforeGraph,
         visibleCols: s.visibleCols,
         columnWidths: s.columnWidths,
         sortCol: s.sortCol,
@@ -357,6 +731,11 @@ const useStore = create(
         sidebarWidth: s.sidebarWidth,
         listPanelWidth: s.listPanelWidth,
         savedFilters: s.savedFilters,
+        graphXAxis: s.graphXAxis,
+        graphYAxis: s.graphYAxis,
+        lastRelationTypeId: s.lastRelationTypeId,
+        graphViewStates: s.graphViewStates,
+        graphLinkFilters: s.graphLinkFilters,
       }),
     }
   )

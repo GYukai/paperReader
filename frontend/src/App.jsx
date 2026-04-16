@@ -6,24 +6,42 @@ import Toolbar from './components/Toolbar'
 import PaperList from './components/PaperList'
 import PaperDetail from './components/PaperDetail'
 import BatchDetail from './components/BatchDetail'
+import GraphPanel from './components/GraphPanel'
 import AddModal from './components/modals/AddModal'
 import TagsModal from './components/modals/TagsModal'
 import ImportModal from './components/modals/ImportModal'
-import SimilarModal from './components/modals/SimilarModal'
-import GraphModal from './components/modals/GraphModal'
-import RefreshLogModal from './components/modals/RefreshLogModal'
+import RelatedTypeModal from './components/modals/RelatedTypeModal'
+import ClusterModal from './components/modals/ClusterModal'
+import JobQueueModal from './components/modals/JobQueueModal'
 import HelpModal from './components/modals/HelpModal'
+import TagOverlay from './components/TagOverlay'
+import SettingsModal from './components/modals/SettingsModal'
+import NotesModal from './components/modals/NotesModal'
 
 export default function App() {
   const {
-    papers, selectedId, selectedIds, viewMode, sidebarWidth, listPanelWidth,
-    addOpen, tagsModalPaper, importOpen, similarPaper, graphView, refreshLog, helpOpen,
+    papers, selectedId, selectedIds, workspaceMode, viewMode, sidebarWidth, listPanelWidth,
+    addOpen, tagsModalPaper, importOpen, relatedTypePicker, graphView, clusterView, jobsOpen, helpOpen, tagOverlayOpen, settingsOpen, notesModalPaperId,
+    similarView,
     toastMsg,
-    loadPapers, loadTags, loadCollections, setSidebarWidth, setListPanelWidth,
+    loadPapers, loadTags, loadCollections, loadRelationTypes, loadJobs, setSidebarWidth, setListPanelWidth,
     query, activeCollectionId,
   } = useStore()
 
-  const selectedPaper = papers.find((p) => p.id === selectedId) ?? null
+  const selectedPaper = similarView
+    ? (
+      similarView.originalPapers.find((p) => p.id === selectedId)
+      ?? similarView.originalPapers.find((p) => p.id === similarView.referencePaper.id)
+      ?? similarView.referencePaper
+    )
+    : (papers.find((p) => p.id === selectedId) ?? null)
+  const notesModalPaper = notesModalPaperId == null
+    ? null
+    : (
+      papers.find((paper) => paper.id === notesModalPaperId)
+      ?? similarView?.originalPapers.find((paper) => paper.id === notesModalPaperId)
+      ?? null
+    )
   const selectedPapers = papers.filter((p) => selectedIds.includes(p.id))
 
   useKeyboard()
@@ -32,12 +50,21 @@ export default function App() {
   useEffect(() => {
     loadTags()
     loadCollections()
+    loadRelationTypes()
   }, [])
 
   // Reload papers when query or active collection changes
   useEffect(() => {
     loadPapers()
   }, [query, activeCollectionId])
+
+  useEffect(() => {
+    loadJobs().catch(() => {})
+    const timer = window.setInterval(() => {
+      loadJobs().catch(() => {})
+    }, 2000)
+    return () => window.clearInterval(timer)
+  }, [loadJobs])
 
   const startDrag = (kind, event) => {
     event.preventDefault()
@@ -64,18 +91,24 @@ export default function App() {
   }
 
   return (
-    <div id="app" className={viewMode === 'table' ? 'view-table' : ''}>
+    <div id="app" className={`${viewMode === 'table' ? 'view-table' : ''}${workspaceMode === 'graph' ? ' workspace-graph' : ''}`}>
       <CollectionsSidebar width={sidebarWidth} />
       <div className="panel-resizer" onMouseDown={(e) => startDrag('sidebar', e)} />
 
-      <div id="left-panel" style={{ width: listPanelWidth }}>
+      <div id="left-panel" style={workspaceMode === 'graph' ? undefined : { width: listPanelWidth }}>
         <Toolbar />
-        <div id="paper-list" className={viewMode === 'table' ? 'table-mode' : ''}>
-          <PaperList />
-        </div>
+        {workspaceMode === 'graph' ? (
+          <GraphPanel graphView={graphView} />
+        ) : (
+          <div id="paper-list" className={viewMode === 'table' ? 'table-mode' : ''}>
+            <PaperList />
+          </div>
+        )}
       </div>
 
-      <div className="panel-resizer" onMouseDown={(e) => startDrag('list', e)} />
+      {workspaceMode !== 'graph' && (
+        <div className="panel-resizer" onMouseDown={(e) => startDrag('list', e)} />
+      )}
 
       <div id="right-panel">
         {selectedIds.length > 1 ? (
@@ -97,10 +130,13 @@ export default function App() {
       {addOpen && <AddModal />}
       {tagsModalPaper && <TagsModal selection={tagsModalPaper} />}
       {importOpen && <ImportModal />}
-      {similarPaper && <SimilarModal paper={similarPaper} />}
-      {graphView && <GraphModal graphView={graphView} />}
-      {refreshLog && <RefreshLogModal refreshLog={refreshLog} />}
+      {relatedTypePicker && <RelatedTypeModal paper={relatedTypePicker.paper} />}
+      {clusterView && <ClusterModal paperIds={clusterView.paperIds} k={clusterView.k} />}
+      {jobsOpen && <JobQueueModal />}
       {helpOpen && <HelpModal />}
+      {tagOverlayOpen && <TagOverlay />}
+      {settingsOpen && <SettingsModal />}
+      {notesModalPaper && <NotesModal paper={notesModalPaper} />}
 
       {toastMsg && (
         <div className={`toast${toastMsg.isError ? ' toast-error' : ''}`}>
