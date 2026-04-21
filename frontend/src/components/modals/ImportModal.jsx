@@ -4,8 +4,9 @@ import useStore from '../../store'
 import * as api from '../../api'
 
 export default function ImportModal() {
-  const { closeImport, openJobs, showToast, loadJobs } = useStore()
+  const { closeImport, openJobs, showToast, loadJobs, collections, activeCollectionId } = useStore()
   const [file, setFile] = useState(null)
+  const [collectionId, setCollectionId] = useState(activeCollectionId ?? '')
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -21,7 +22,8 @@ export default function ImportModal() {
     if (!file) return
     setLoading(true)
     try {
-      const data = await api.importBib(file)
+      const targetCollectionId = collectionId === '' ? null : Number(collectionId)
+      const data = await api.importBib(file, Number.isNaN(targetCollectionId) ? null : targetCollectionId)
       setResult(data)
       await loadJobs()
       showToast(`Queued ${data.queued} import jobs.`)
@@ -35,6 +37,17 @@ export default function ImportModal() {
   return (
     <Modal onClose={closeImport} wide>
       <div className="modal-title">Import from .bib file</div>
+      {collections.length > 0 && (
+        <label className="modal-field">
+          <span className="modal-field-label">Import into collection</span>
+          <select value={collectionId} onChange={(e) => setCollectionId(e.target.value)} disabled={loading}>
+            <option value="">None</option>
+            {collections.map((collection) => (
+              <option key={collection.id} value={collection.id}>{collection.name}</option>
+            ))}
+          </select>
+        </label>
+      )}
 
       {!result && (
         <div

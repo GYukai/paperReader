@@ -35,6 +35,8 @@ class Paper(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     arxiv_id = Column(String, unique=True, index=True, nullable=False)
+    doi = Column(String, unique=True, index=True, nullable=True)
+    source_type = Column(String, default="arxiv")
     title = Column(String, nullable=False)
     authors = Column(JSON, default=list)
     abstract = Column(Text, default="")
@@ -136,6 +138,7 @@ class BackgroundJob(Base):
     label = Column(String, nullable=False, default="")
     payload = Column(Text, nullable=False, default="{}")
     result = Column(Text, nullable=False, default="{}")
+    attempt_history = Column(Text, nullable=False, default="[]")
     error = Column(Text, default="")
     dedupe_key = Column(String, nullable=True, index=True)
     paper_id = Column(Integer, ForeignKey("papers.id", ondelete="SET NULL"), nullable=True, index=True)

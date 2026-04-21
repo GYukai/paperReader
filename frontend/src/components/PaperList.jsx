@@ -1,6 +1,11 @@
 import { useMemo, useEffect, useRef } from 'react'
 import useStore, { filterPapers } from '../store'
 import { COLUMN_DEFS } from '../constants'
+import { getPaperIdentifierText, getPaperMetaLine } from '../utils/papers'
+
+function formatSimilarity(value) {
+  return value != null ? value.toFixed(4) : '—'
+}
 
 function TagChip({ tag }) {
   return (
@@ -27,7 +32,7 @@ function SelectBox({ checked, onChange, title }) {
 }
 
 function ListItem({ paper }) {
-  const { selectedId, selectedIds, selectPaper, papers, filterMode, filterTagId, activeCollectionId } = useStore()
+  const { selectedId, selectedIds, selectPaper, papers, filterMode, filterTagId, activeCollectionId, openNotesModal } = useStore()
   const isSelected = selectedIds.includes(paper.id)
   const ref = useRef(null)
   const orderedIds = filterPapers(papers, { filterMode, filterTagId, activeCollectionId }).map((p) => p.id)
@@ -44,12 +49,18 @@ function ListItem({ paper }) {
     })
   }
 
+  const handleDoubleClick = () => {
+    selectPaper(paper.id, { orderedIds })
+    openNotesModal(paper.id)
+  }
+
   return (
     <div
       ref={ref}
       className={`paper-item${paper.read ? ' read' : ''}${isSelected ? ' selected' : ''}`}
       data-id={paper.id}
       onClick={handleClick}
+      onDoubleClick={handleDoubleClick}
     >
       <div className="paper-item-select">
         <SelectBox
@@ -61,15 +72,24 @@ function ListItem({ paper }) {
       <div className="paper-item-title">{paper.title}</div>
       <div className="paper-item-meta">
         {paper.read && <span className="read-dot" />}
-        <span>{paper.published_date || paper.arxiv_id}</span>
+        <span>{getPaperMetaLine(paper)}</span>
         {paper.tags.map((t) => <TagChip key={t.id} tag={t} />)}
+        {paper.relation_types?.map((rt) => (
+          <span key={rt.id} className="tag-chip relation-chip" style={{ background: rt.color + '22', color: rt.color, borderColor: rt.color + '55' }}>
+            {rt.name}
+          </span>
+        ))}
       </div>
     </div>
   )
 }
 
 function TableView({ papers }) {
-  const { selectedId, selectedIds, selectPaper, selectAllPapers, setSelectedIds, visibleCols, columnWidths, sortCol, sortDir, setSort, setColumnWidth } = useStore()
+  const {
+    selectedId, selectedIds, selectPaper, selectAllPapers, setSelectedIds,
+    visibleCols, columnWidths, sortCol, sortDir, setSort, setColumnWidth,
+    similarView, addPaperRelation, showToast, openNotesModal,
+  } = useStore()
 
   const visibleDefs = COLUMN_DEFS.filter((c) => visibleCols.includes(c.id))
 
@@ -98,11 +118,13 @@ function TableView({ papers }) {
     return [...papers].sort((a, b) => {
       let av, bv
       switch (sortCol) {
-        case 'title':   av = a.title.toLowerCase();               bv = b.title.toLowerCase(); break
-        case 'authors': av = (a.authors[0] || '').toLowerCase();  bv = (b.authors[0] || '').toLowerCase(); break
-        case 'date':    av = a.published_date || '';              bv = b.published_date || ''; break
-        case 'added':   av = a.id;                               bv = b.id; break
-        case 'citations': av = a.citation_count || 0;            bv = b.citation_count || 0; break
+        case 'title':      av = a.title.toLowerCase();               bv = b.title.toLowerCase(); break
+        case 'authors':    av = (a.authors[0] || '').toLowerCase();  bv = (b.authors[0] || '').toLowerCase(); break
+        case 'date':       av = a.published_date || '';              bv = b.published_date || ''; break
+        case 'added':      av = a.id;                               bv = b.id; break
+        case 'citations':  av = a.citation_count || 0;              bv = b.citation_count || 0; break
+        case 'raw_similarity': av = a.raw_similarity ?? -1;         bv = b.raw_similarity ?? -1; break
+        case 'normalized_similarity': av = a.normalized_similarity ?? -1; bv = b.normalized_similarity ?? -1; break
         default: return 0
       }
       return av < bv ? -dir : av > bv ? dir : 0
@@ -111,17 +133,30 @@ function TableView({ papers }) {
 
   const sortedIds = sorted.map((item) => item.id)
   const allSelected = sortedIds.length > 0 && sortedIds.every((id) => selectedIds.includes(id))
+  const isRelatedPicker = similarView?.mode === 'add_related'
+
+  const handleAddRelated = async (paper) => {
+    if (!isRelatedPicker || paper.relation_exists) return
+    try {
+      const result = await addPaperRelation(similarView.referencePaper.id, similarView.relationType.id, paper.id)
+      showToast(result.created ? `Added to ${similarView.relationType.name}.` : `Already in ${similarView.relationType.name}.`)
+    } catch (error) {
+      showToast(error.message, true)
+    }
+  }
 
   return (
     <table className="paper-table">
       <thead>
         <tr>
           <th style={{ width: '34px' }}>
-            <SelectBox
-              checked={allSelected}
-              title={allSelected ? 'Clear current view selection' : 'Select all in current view'}
-              onChange={() => (allSelected ? setSelectedIds([]) : selectAllPapers(sortedIds))}
-            />
+            {!isRelatedPicker ? (
+              <SelectBox
+                checked={allSelected}
+                title={allSelected ? 'Clear current view selection' : 'Select all in current view'}
+                onChange={() => (allSelected ? setSelectedIds([]) : selectAllPapers(sortedIds))}
+              />
+            ) : null}
           </th>
           {visibleDefs.map((col) => (
             <th
@@ -147,6 +182,9 @@ function TableView({ papers }) {
             isFocused={paper.id === selectedId}
             onSelect={selectPaper}
             orderedIds={sortedIds}
+            onAddRelated={handleAddRelated}
+            isRelatedPicker={isRelatedPicker}
+            onOpenNotes={openNotesModal}
           />
         ))}
       </tbody>
@@ -154,13 +192,18 @@ function TableView({ papers }) {
   )
 }
 
-function TableRow({ paper, rowIndex, visibleDefs, isSelected, isFocused, onSelect, orderedIds }) {
+function TableRow({ paper, rowIndex, visibleDefs, isSelected, isFocused, onSelect, orderedIds, onAddRelated, isRelatedPicker, onOpenNotes }) {
   const ref = useRef(null)
   useEffect(() => {
     if (isFocused) ref.current?.scrollIntoView({ block: 'nearest' })
   }, [isFocused])
 
   const handleClick = (e) => {
+    if (isRelatedPicker) {
+      e.preventDefault()
+      onAddRelated(paper)
+      return
+    }
     onSelect(paper.id, {
       range: e.shiftKey,
       toggle: e.metaKey || e.ctrlKey,
@@ -168,19 +211,30 @@ function TableRow({ paper, rowIndex, visibleDefs, isSelected, isFocused, onSelec
     })
   }
 
+  const handleDoubleClick = () => {
+    if (isRelatedPicker) return
+    onSelect(paper.id, { orderedIds })
+    onOpenNotes(paper.id)
+  }
+
   return (
     <tr
       ref={ref}
-      className={`paper-item${paper.read ? ' read' : ''}${isSelected ? ' selected' : ''}`}
+      className={`paper-item${paper.read ? ' read' : ''}${isSelected ? ' selected' : ''}${paper.relation_exists ? ' relation-exists' : ''}`}
       data-id={paper.id}
       onClick={handleClick}
+      onDoubleClick={handleDoubleClick}
     >
       <td className="cell-select">
-        <SelectBox
-          checked={isSelected}
-          title={isSelected ? 'Deselect paper' : 'Select paper'}
-          onChange={() => onSelect(paper.id, { toggle: true, orderedIds })}
-        />
+        {isRelatedPicker ? (
+          <span className="cell-add-indicator">{paper.relation_exists ? '✓' : '+'}</span>
+        ) : (
+          <SelectBox
+            checked={isSelected}
+            title={isSelected ? 'Deselect paper' : 'Select paper'}
+            onChange={() => onSelect(paper.id, { toggle: true, orderedIds })}
+          />
+        )}
       </td>
       {visibleDefs.map((col) => (
         <td key={col.id} className={`cell-${col.id}`}>
@@ -195,10 +249,19 @@ function CellContent({ col, paper, rowIndex }) {
   switch (col.id) {
     case 'index':
       return <span>{rowIndex}</span>
+    case 'raw_similarity':
+      return <span>{formatSimilarity(paper.raw_similarity)}</span>
+    case 'normalized_similarity':
+      return <span>{formatSimilarity(paper.normalized_similarity)}</span>
     case 'read':
       return <span className={`read-indicator${paper.read ? ' is-read' : ''}`} title={paper.read ? 'Read' : 'Unread'} />
     case 'title':
-      return <span title={paper.title}>{paper.title}</span>
+      return (
+        <span title={paper.title}>
+          {paper.title}
+          {paper.relation_exists ? <span className="cell-related-badge">Added</span> : null}
+        </span>
+      )
     case 'authors': {
       const text = paper.authors.length === 0 ? '—'
         : paper.authors.length > 2 ? paper.authors[0] + ' et al.'
@@ -216,7 +279,7 @@ function CellContent({ col, paper, rowIndex }) {
         ? paper.tags.map((t) => <span key={t.id} className="tag-chip" style={{ background: t.color + '33', color: t.color }}>{t.name}</span>)
         : <span>—</span>
     case 'arxiv_id':
-      return <span>{paper.arxiv_id}</span>
+      return <span>{getPaperIdentifierText(paper) || '—'}</span>
     case 'notes': {
       const preview = paper.notes ? paper.notes.slice(0, 60) + (paper.notes.length > 60 ? '…' : '') : '—'
       return <span title={paper.notes || ''}>{preview}</span>
@@ -226,12 +289,44 @@ function CellContent({ col, paper, rowIndex }) {
 }
 
 export default function PaperList() {
-  const { papers, filterMode, filterTagId, activeCollectionId, viewMode } = useStore()
+  const {
+    papers, filterMode, filterTagId, activeCollectionId, viewMode, similarView, closeSimilarView,
+    filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
+  } = useStore()
 
   const filtered = useMemo(
-    () => filterPapers(papers, { filterMode, filterTagId, activeCollectionId }),
-    [papers, filterMode, filterTagId, activeCollectionId]
+    () => filterPapers(papers, { filterMode, filterTagId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin }),
+    [papers, filterMode, filterTagId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin]
   )
+
+  if (similarView) {
+    return (
+      <>
+        <div className="similar-view-banner">
+          {similarView.mode === 'add_related' ? (
+            <span>
+              Add to <strong style={{ color: similarView.relationType.color }}>{similarView.relationType.name}</strong>:
+              {' '}
+              <strong>{similarView.referencePaper.title.length > 60 ? similarView.referencePaper.title.slice(0, 60) + '...' : similarView.referencePaper.title}</strong>
+              {' '}· click a row to add related
+            </span>
+          ) : (
+            <span>Similar to: <strong>{similarView.referencePaper.title.length > 60 ? similarView.referencePaper.title.slice(0, 60) + '...' : similarView.referencePaper.title}</strong></span>
+          )}
+          <button className="btn-secondary" onClick={closeSimilarView}>Back</button>
+        </div>
+        {similarView.isLoading ? (
+          <div className="empty-list">Loading similar papers…</div>
+        ) : similarView.error ? (
+          <div className="empty-list">{similarView.error}</div>
+        ) : filtered.length === 0 ? (
+          <div className="empty-list">No similar papers found.</div>
+        ) : (
+          <TableView papers={filtered} />
+        )}
+      </>
+    )
+  }
 
   if (!filtered.length) {
     return <div className="empty-list">No papers found.</div>

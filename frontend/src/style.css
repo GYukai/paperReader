@@ -916,7 +916,17 @@ html, body, #root {
   line-height: 1.2;
 }
 #detail-actions button:hover { background: var(--hover); color: var(--text); border-color: var(--text3); }
+#detail-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#detail-actions button:disabled:hover {
+  background: var(--bg2);
+  color: var(--text2);
+  border-color: var(--border);
+}
 #detail-actions .btn-pdf { color: var(--accent); border-color: var(--accent-dim); }
+#detail-actions .btn-pdf:disabled { color: var(--text3); border-color: var(--border); }
 #detail-actions .btn-pdf:hover { background: var(--accent-dim); color: #fff; }
 #detail-actions .btn-delete { color: var(--red); }
 #detail-actions .btn-delete:hover { background: #2d1b1b; border-color: var(--red); }
@@ -1274,6 +1284,35 @@ html, body, #root {
   min-width: 0;
 }
 
+.detail-link-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.detail-link-row {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.detail-link-label {
+  flex: 0 0 54px;
+  color: var(--text3);
+  font-weight: 600;
+}
+
+.detail-link-value {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.detail-link-value.empty {
+  color: var(--text3);
+}
+
 #batch-paper-list {
   display: flex;
   flex-direction: column;
@@ -1368,6 +1407,17 @@ html, body, #root {
 .modal-title { font-size: 15px; font-weight: 600; color: var(--text); }
 .modal-subtitle { font-weight: 400; color: var(--text2); }
 
+.modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.modal-field-label {
+  font-size: 12px;
+  color: var(--text2);
+}
+
 .modal-box input[type="text"] {
   width: 100%;
   background: var(--bg3);
@@ -1380,6 +1430,20 @@ html, body, #root {
   transition: border-color 0.15s;
 }
 .modal-box input[type="text"]:focus { border-color: var(--accent); }
+
+.modal-box select {
+  width: 100%;
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  padding: 8px 10px;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.modal-box select:focus { border-color: var(--accent); }
 
 .modal-divider { border-top: 1px solid var(--border); }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
@@ -2793,6 +2857,23 @@ kbd {
   overflow: auto;
   font-size: 12px;
   line-height: 1.5;
+}
+
+.job-attempt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.job-attempt-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg3);
+  padding: 12px;
+}
+
+.job-attempt-card pre {
+  margin-top: 10px;
 }
 
 @media (max-width: 900px) {

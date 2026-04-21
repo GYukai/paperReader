@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 import math
 import os
+from functools import lru_cache
 
 import httpx
 
 from .arxiv_client import request_with_retry
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/embeddings"
-DEFAULT_MODEL = "openai/text-embedding-3-small"
+DEFAULT_MODEL = "openai/text-embedding-3-large"
 
 
 def is_embedding_enabled() -> bool:
@@ -55,10 +56,15 @@ def serialize_embedding(vector: list[float]) -> str:
     return json.dumps(vector, separators=(",", ":"))
 
 
+@lru_cache(maxsize=2048)
+def _deserialize_embedding_cached(raw: str) -> list[float]:
+    return json.loads(raw)
+
+
 def deserialize_embedding(raw: str | None) -> list[float] | None:
     if not raw:
         return None
-    return json.loads(raw)
+    return _deserialize_embedding_cached(raw)
 
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:

@@ -1,5 +1,6 @@
 import useStore from '../store'
 import { toBibTeXEntry } from '../utils/bibtex'
+import { getPaperMetaLine } from '../utils/papers'
 
 function downloadText(filename, content, mimeType) {
   const blob = new Blob([content], { type: mimeType })
@@ -79,16 +80,19 @@ export default function BatchDetail({ papers }) {
   }
 
   const handleExportCsv = () => {
-    const header = ['id', 'arxiv_id', 'title', 'authors', 'published_date', 'citation_count', 'citation_source', 'url', 'tags', 'collections']
+    const header = ['id', 'source_type', 'arxiv_id', 'doi', 'title', 'authors', 'published_date', 'citation_count', 'citation_source', 'url', 'pdf_url', 'tags', 'collections']
     const rows = papers.map((paper) => ([
       paper.id,
+      paper.source_type || '',
       paper.arxiv_id,
+      paper.doi || '',
       paper.title,
       (paper.authors || []).join('; '),
       paper.published_date,
       paper.citation_count ?? 0,
       paper.citation_source || '',
       paper.url || '',
+      paper.pdf_url || '',
       (paper.tags || []).map((tag) => tag.name).join('; '),
       (paper.collections || []).map((col) => col.name).join('; '),
     ]))
@@ -166,7 +170,7 @@ export default function BatchDetail({ papers }) {
           {papers.map((paper) => (
             <div key={paper.id} className="batch-paper-item">
               <div className="batch-paper-title">{paper.title}</div>
-              <div className="batch-paper-meta">{paper.published_date || paper.arxiv_id}</div>
+              <div className="batch-paper-meta">{getPaperMetaLine(paper)}</div>
             </div>
           ))}
         </div>

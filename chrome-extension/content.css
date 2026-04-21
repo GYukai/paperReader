@@ -1,0 +1,147 @@
+#paper-reader-connector-root {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 2147483647;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+#paper-reader-connector-root * {
+  box-sizing: border-box;
+}
+
+.prc-card {
+  width: 288px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  border-radius: 16px;
+  background: rgba(255, 252, 245, 0.96);
+  box-shadow: 0 18px 50px rgba(15, 23, 42, 0.18);
+  backdrop-filter: blur(12px);
+  color: #172033;
+}
+
+.prc-body {
+  padding: 14px;
+}
+
+.prc-eyebrow {
+  margin: 0 0 4px;
+  color: #6b7280;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.prc-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.prc-meta {
+  margin: 6px 0 0;
+  color: #596274;
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.prc-field {
+  margin-top: 10px;
+}
+
+.prc-field-label {
+  margin: 0 0 5px;
+  color: #6b7280;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.prc-select {
+  width: 100%;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  border-radius: 10px;
+  background: #fff;
+  color: #111827;
+  padding: 8px 10px;
+  font: inherit;
+}
+
+.prc-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.prc-button,
+.prc-link {
+  appearance: none;
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.prc-button {
+  flex: 1;
+  background: #1d4ed8;
+  color: #fff;
+}
+
+.prc-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.prc-link {
+  background: #e5e7eb;
+  color: #111827;
+}
+
+.prc-status {
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.prc-status.is-idle {
+  color: #334155;
+}
+
+.prc-status.is-saving {
+  color: #1d4ed8;
+}
+
+.prc-status.is-done {
+  color: #15803d;
+}
+
+.prc-status.is-error {
+  color: #b91c1c;
+}
+
+.prc-detail {
+  margin-top: 4px;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+@media (max-width: 720px) {
+  #paper-reader-connector-root {
+    top: auto;
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+  }
+
+  .prc-card {
+    width: auto;
+  }
+}

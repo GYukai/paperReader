@@ -1,0 +1,8 @@
+{
+  "identifier": "default",
+  "description": "Default capability for Paper Reader",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}

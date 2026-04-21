@@ -12,7 +12,6 @@ import TagsModal from './components/modals/TagsModal'
 import ImportModal from './components/modals/ImportModal'
 import RelatedTypeModal from './components/modals/RelatedTypeModal'
 import ClusterModal from './components/modals/ClusterModal'
-import JobQueueModal from './components/modals/JobQueueModal'
 import HelpModal from './components/modals/HelpModal'
 import TagOverlay from './components/TagOverlay'
 import SettingsModal from './components/modals/SettingsModal'
@@ -21,7 +20,7 @@ import NotesModal from './components/modals/NotesModal'
 export default function App() {
   const {
     papers, selectedId, selectedIds, workspaceMode, viewMode, sidebarWidth, listPanelWidth,
-    addOpen, tagsModalPaper, importOpen, relatedTypePicker, graphView, clusterView, jobsOpen, helpOpen, tagOverlayOpen, settingsOpen, notesModalPaperId,
+    addOpen, tagsModalPaper, importOpen, relatedTypePicker, graphView, clusterView, helpOpen, tagOverlayOpen, settingsOpen, notesModalPaperId,
     similarView,
     toastMsg,
     loadPapers, loadTags, loadCollections, loadRelationTypes, loadJobs, setSidebarWidth, setListPanelWidth,
@@ -132,7 +131,6 @@ export default function App() {
       {importOpen && <ImportModal />}
       {relatedTypePicker && <RelatedTypeModal paper={relatedTypePicker.paper} />}
       {clusterView && <ClusterModal paperIds={clusterView.paperIds} k={clusterView.k} />}
-      {jobsOpen && <JobQueueModal />}
       {helpOpen && <HelpModal />}
       {tagOverlayOpen && <TagOverlay />}
       {settingsOpen && <SettingsModal />}

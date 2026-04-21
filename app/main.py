@@ -2,7 +2,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime, timedelta
-from fastapi import FastAPI, Depends, HTTPException, Query, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, Query, UploadFile, File, Form
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -13,7 +13,14 @@ import os
 
 from .database import engine, get_db, Base, ensure_schema, SessionLocal
 from .models import Paper, Tag, Collection, RelationType, PaperRelation, SemanticCacheEntry, GraphNodePosition, BackgroundJob
-from .arxiv_client import extract_arxiv_id, fetch_paper, fetch_citation_count_for_arxiv
+from .arxiv_client import (
+    extract_arxiv_id,
+    extract_doi,
+    fetch_citation_count_for_arxiv,
+    fetch_citation_count_for_doi,
+    fetch_paper,
+    fetch_paper_by_doi,
+)
 from .bibtex_parser import parse_bib
 from .embeddings import (
     cosine_similarity,
@@ -34,6 +41,11 @@ JOB_STATUS_ACTIVE = {"queued", "running", "retry_wait"}
 JOB_STATUS_FINAL = {"completed", "failed"}
 JOB_RETRY_LIMIT = 5
 JOB_POLL_INTERVAL_SECONDS = 1.0
+JOB_TIMEOUT_SECONDS = {
+    "add_paper": 120.0,
+    "citation_refresh": 90.0,
+    "embedding_sync": 300.0,
+}
 job_worker_task: asyncio.Task | None = None
 
 
@@ -50,6 +62,59 @@ def parse_json_field(raw: str | None, fallback):
         return fallback
 
 
+def normalized_collection_ids(payload: dict | None) -> list[int]:
+    payload = payload or {}
+    raw_ids = payload.get("collection_ids")
+    if isinstance(raw_ids, list):
+        values = raw_ids
+    elif payload.get("collection_id") is not None:
+        values = [payload.get("collection_id")]
+    else:
+        values = []
+
+    ids: list[int] = []
+    for value in values:
+        try:
+            collection_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        if collection_id > 0 and collection_id not in ids:
+            ids.append(collection_id)
+    return ids
+
+
+def add_paper_payload(url: str = "", collection_id: int | None = None, doi: str | None = None) -> dict:
+    payload = {"url": (url or "").strip()}
+    doi_value = (doi or "").strip()
+    if doi_value:
+        payload["doi"] = doi_value
+    collection_ids = normalized_collection_ids({"collection_id": collection_id})
+    if collection_ids:
+        payload["collection_ids"] = collection_ids
+    return payload
+
+
+def paper_lookup_key(url: str = "", doi: str | None = None) -> str | None:
+    arxiv_id = extract_arxiv_id(url or "")
+    if arxiv_id:
+        return f"arxiv:{arxiv_id}"
+    doi_value = extract_doi(doi) or extract_doi(url)
+    if doi_value:
+        return f"doi:{doi_value}"
+    return None
+
+
+def citation_lookup_for_paper(paper: Paper) -> tuple[str, str] | None:
+    source_type = (paper.source_type or "arxiv").lower()
+    if source_type == "doi":
+        return ("doi", paper.doi) if paper.doi else None
+    if paper.arxiv_id and not paper.arxiv_id.startswith("doi:"):
+        return ("arxiv", paper.arxiv_id)
+    if paper.doi:
+        return ("doi", paper.doi)
+    return None
+
+
 def clear_semantic_cache(db: Session):
     db.query(SemanticCacheEntry).delete()
     db.commit()
@@ -63,6 +128,7 @@ def job_to_dict(job: BackgroundJob) -> dict:
         "label": job.label,
         "payload": parse_json_field(job.payload, {}),
         "result": parse_json_field(job.result, {}),
+        "attempt_history": parse_json_field(job.attempt_history, []),
         "error": job.error or "",
         "paper_id": job.paper_id,
         "attempt_count": job.attempt_count,
@@ -75,10 +141,31 @@ def job_to_dict(job: BackgroundJob) -> dict:
     }
 
 
+def assign_paper_to_collections(db: Session, paper: Paper, collection_ids: list[int]) -> list[Collection]:
+    if not collection_ids:
+        return []
+
+    collections = db.query(Collection).filter(Collection.id.in_(collection_ids)).all()
+    found_ids = {collection.id for collection in collections}
+    missing_ids = [collection_id for collection_id in collection_ids if collection_id not in found_ids]
+    if missing_ids:
+        raise ValueError(f"Collection not found: {missing_ids[0]}")
+
+    changed = False
+    for collection in collections:
+        if collection not in paper.collections:
+            paper.collections.append(collection)
+            changed = True
+    if changed:
+        db.commit()
+        db.refresh(paper)
+    return collections
+
+
 def dedupe_key_for_job(job_type: str, payload: dict) -> str | None:
     if job_type == "add_paper":
-        arxiv_id = extract_arxiv_id(payload.get("url", ""))
-        return f"add_paper:{arxiv_id}" if arxiv_id else None
+        lookup_key = paper_lookup_key(payload.get("url", ""), payload.get("doi"))
+        return f"add_paper:{lookup_key}" if lookup_key else None
     if job_type == "citation_refresh":
         paper_id = payload.get("paper_id")
         return f"citation_refresh:{paper_id}" if paper_id is not None else None
@@ -87,6 +174,27 @@ def dedupe_key_for_job(job_type: str, payload: dict) -> str | None:
         model = get_embedding_model()
         return f"embedding_sync:{paper_id}:{model}" if paper_id is not None else None
     return None
+
+
+def append_job_attempt_history(
+    job: BackgroundJob,
+    *,
+    status: str,
+    error: str = "",
+    result: dict | None = None,
+):
+    history = parse_json_field(job.attempt_history, [])
+    if not isinstance(history, list):
+        history = []
+    history.append({
+        "attempt": job.attempt_count or 0,
+        "status": status,
+        "error": error or "",
+        "result": result or {},
+        "started_at": job.started_at.isoformat() if job.started_at else "",
+        "finished_at": utcnow().isoformat(),
+    })
+    job.attempt_history = json.dumps(history, separators=(",", ":"))
 
 
 def enqueue_job(
@@ -106,6 +214,23 @@ def enqueue_job(
             BackgroundJob.status.in_(tuple(JOB_STATUS_ACTIVE)),
         ).order_by(BackgroundJob.id.desc()).first()
         if existing:
+            if job_type == "add_paper":
+                existing_payload = parse_json_field(existing.payload, {})
+                merged_collection_ids = normalized_collection_ids(existing_payload)
+                for collection_id in normalized_collection_ids(payload):
+                    if collection_id not in merged_collection_ids:
+                        merged_collection_ids.append(collection_id)
+                next_payload = {"url": existing_payload.get("url") or payload.get("url") or ""}
+                doi_value = existing_payload.get("doi") or payload.get("doi")
+                if doi_value:
+                    next_payload["doi"] = doi_value
+                if merged_collection_ids:
+                    next_payload["collection_ids"] = merged_collection_ids
+                if next_payload != existing_payload:
+                    existing.payload = json.dumps(next_payload, separators=(",", ":"))
+                    existing.updated_at = utcnow()
+                    db.commit()
+                    db.refresh(existing)
             return existing, False
 
     now = utcnow()
@@ -115,6 +240,7 @@ def enqueue_job(
         label=label,
         payload=json.dumps(payload, separators=(",", ":")),
         result="{}",
+        attempt_history="[]",
         error="",
         dedupe_key=dedupe_key,
         paper_id=paper_id,
@@ -128,6 +254,21 @@ def enqueue_job(
     db.commit()
     db.refresh(job)
     return job, True
+
+
+def clone_job_for_retry(db: Session, job: BackgroundJob, *, force: bool = False) -> BackgroundJob:
+    payload = parse_json_field(job.payload, {})
+    dedupe_key = "" if force else job.dedupe_key
+    cloned_job, _ = enqueue_job(
+        db,
+        job.job_type,
+        payload,
+        label=job.label,
+        paper_id=job.paper_id,
+        dedupe_key=dedupe_key,
+        max_attempts=job.max_attempts or JOB_RETRY_LIMIT,
+    )
+    return cloned_job
 
 
 def enqueue_embedding_jobs(db: Session, papers: list[Paper]) -> list[BackgroundJob]:
@@ -153,6 +294,8 @@ def enqueue_embedding_jobs(db: Session, papers: list[Paper]) -> list[BackgroundJ
 def enqueue_citation_jobs(db: Session, papers: list[Paper]) -> list[BackgroundJob]:
     jobs: list[BackgroundJob] = []
     for paper in papers:
+        if not citation_lookup_for_paper(paper):
+            continue
         job, created = enqueue_job(
             db,
             "citation_refresh",
@@ -186,20 +329,48 @@ def reset_running_jobs():
 
 
 async def process_add_paper_job(db: Session, payload: dict) -> dict:
-    url = payload.get("url", "")
+    url = (payload.get("url") or "").strip()
+    doi = extract_doi(payload.get("doi")) or extract_doi(url)
+    collection_ids = normalized_collection_ids(payload)
     arxiv_id = extract_arxiv_id(url)
-    if not arxiv_id:
-        raise ValueError("Could not parse arXiv ID from URL")
+    if not arxiv_id and not doi:
+        raise ValueError("Could not parse arXiv ID or DOI from input")
 
-    existing = db.query(Paper).filter(Paper.arxiv_id == arxiv_id).first()
+    existing = None
+    if arxiv_id:
+        existing = db.query(Paper).filter(Paper.arxiv_id == arxiv_id).first()
+        if not existing and doi:
+            existing = db.query(Paper).filter(Paper.doi == doi).first()
+    elif doi:
+        existing = db.query(Paper).filter(Paper.doi == doi).first()
     if existing:
-        return {"created": False, "paper_id": existing.id, "arxiv_id": existing.arxiv_id, "title": existing.title}
+        if doi and not existing.doi:
+            existing.doi = doi
+            db.commit()
+            db.refresh(existing)
+        collections = assign_paper_to_collections(db, existing, collection_ids)
+        clear_semantic_cache(db)
+        return {
+            "created": False,
+            "paper_id": existing.id,
+            "arxiv_id": existing.arxiv_id,
+            "doi": existing.doi or "",
+            "source_type": existing.source_type or "arxiv",
+            "title": existing.title,
+            "collection_ids": [collection.id for collection in collections],
+        }
 
-    meta = await fetch_paper(arxiv_id, include_citation_count=False)
+    if arxiv_id:
+        meta = await fetch_paper(arxiv_id, include_citation_count=False)
+        if doi:
+            meta["doi"] = doi
+    else:
+        meta = await fetch_paper_by_doi(doi, source_url=url, include_citation_count=False)
     paper = Paper(**meta)
     db.add(paper)
     db.commit()
     db.refresh(paper)
+    collections = assign_paper_to_collections(db, paper, collection_ids)
     clear_semantic_cache(db)
     citation_jobs = enqueue_citation_jobs(db, [paper])
     embedding_jobs = enqueue_embedding_jobs(db, [paper])
@@ -207,7 +378,10 @@ async def process_add_paper_job(db: Session, payload: dict) -> dict:
         "created": True,
         "paper_id": paper.id,
         "arxiv_id": paper.arxiv_id,
+        "doi": paper.doi or "",
+        "source_type": paper.source_type or "arxiv",
         "title": paper.title,
+        "collection_ids": [collection.id for collection in collections],
         "citation_job_ids": [item.id for item in citation_jobs],
         "embedding_job_ids": [item.id for item in embedding_jobs],
     }
@@ -220,7 +394,15 @@ async def process_citation_job(db: Session, payload: dict) -> dict:
         raise ValueError("Paper not found")
 
     previous = paper.citation_count or 0
-    citation_count = await fetch_citation_count_for_arxiv(paper.arxiv_id)
+    lookup = citation_lookup_for_paper(paper)
+    if not lookup:
+        raise ValueError("Paper has no arXiv ID or DOI for citation lookup")
+    lookup_type, identifier = lookup
+    citation_count = (
+        await fetch_citation_count_for_doi(identifier)
+        if lookup_type == "doi"
+        else await fetch_citation_count_for_arxiv(identifier)
+    )
     paper.citation_count = citation_count
     paper.citation_last_refreshed = utcnow()
     paper.citation_refresh_error = ""
@@ -231,6 +413,8 @@ async def process_citation_job(db: Session, payload: dict) -> dict:
         "paper_id": paper.id,
         "title": paper.title,
         "arxiv_id": paper.arxiv_id,
+        "doi": paper.doi or "",
+        "source_type": paper.source_type or "arxiv",
         "previous_citations": previous,
         "citation_count": citation_count,
         "changed": previous != citation_count,
@@ -257,6 +441,22 @@ async def process_embedding_job(db: Session, payload: dict) -> dict:
     return {"paper_id": paper.id, "title": paper.title, "embedding_model": model, "changed": True}
 
 
+async def run_job(job: BackgroundJob, db: Session, payload: dict) -> dict:
+    timeout = JOB_TIMEOUT_SECONDS.get(job.job_type, 120.0)
+    if job.job_type == "add_paper":
+        coroutine = process_add_paper_job(db, payload)
+    elif job.job_type == "citation_refresh":
+        coroutine = process_citation_job(db, payload)
+    elif job.job_type == "embedding_sync":
+        coroutine = process_embedding_job(db, payload)
+    else:
+        raise ValueError(f"Unsupported job type: {job.job_type}")
+    try:
+        return await asyncio.wait_for(coroutine, timeout=timeout)
+    except asyncio.TimeoutError as exc:
+        raise TimeoutError(f"Job timed out after {int(timeout)}s: {job.job_type}") from exc
+
+
 async def process_job(job_id: int):
     db = SessionLocal()
     try:
@@ -265,27 +465,35 @@ async def process_job(job_id: int):
             return
 
         payload = parse_json_field(job.payload, {})
-        if job.job_type == "add_paper":
-            result = await process_add_paper_job(db, payload)
-        elif job.job_type == "citation_refresh":
-            result = await process_citation_job(db, payload)
-        elif job.job_type == "embedding_sync":
-            result = await process_embedding_job(db, payload)
-        else:
-            raise ValueError(f"Unsupported job type: {job.job_type}")
+        result = await run_job(job, db, payload)
 
         if result.get("paper_id") is not None:
             job.paper_id = result["paper_id"]
         job.status = "completed"
         job.result = json.dumps(result, separators=(",", ":"))
+        append_job_attempt_history(job, status="completed", result=result)
         job.error = ""
         job.completed_at = utcnow()
         job.updated_at = utcnow()
         db.commit()
+    except asyncio.CancelledError:
+        db.rollback()
+        job = db.query(BackgroundJob).filter(BackgroundJob.id == job_id).first()
+        if job is not None:
+            job.status = "queued"
+            job.started_at = None
+            job.completed_at = None
+            job.available_at = utcnow()
+            job.updated_at = utcnow()
+            job.attempt_count = max((job.attempt_count or 1) - 1, 0)
+            db.commit()
+        raise
     except Exception as exc:
+        db.rollback()
         job = db.query(BackgroundJob).filter(BackgroundJob.id == job_id).first()
         if job is None:
             return
+        append_job_attempt_history(job, status="failed", error=str(exc))
         job.error = str(exc)
         job.updated_at = utcnow()
         job.started_at = None
@@ -349,11 +557,15 @@ async def stop_job_worker():
 # ---------- Schemas ----------
 
 class AddPaperRequest(BaseModel):
-    url: str
+    url: str = ""
+    doi: Optional[str] = None
+    collection_id: Optional[int] = None
 
 class UpdatePaperRequest(BaseModel):
     read: Optional[bool] = None
     notes: Optional[str] = None
+    url: Optional[str] = None
+    pdf_url: Optional[str] = None
     tag_ids: Optional[list[int]] = None
     citation_count: Optional[int] = None
     citation_source: Optional[str] = None
@@ -468,6 +680,8 @@ def related_groups_for_paper(paper: Paper) -> list[dict]:
             "paper": {
                 "id": other_paper.id,
                 "arxiv_id": other_paper.arxiv_id,
+                "doi": other_paper.doi or "",
+                "source_type": other_paper.source_type or "arxiv",
                 "title": other_paper.title,
                 "authors": other_paper.authors or [],
                 "published_date": other_paper.published_date or "",
@@ -493,6 +707,8 @@ def paper_summary_dict(p: Paper) -> dict:
     return {
         "id": p.id,
         "arxiv_id": p.arxiv_id,
+        "doi": p.doi or "",
+        "source_type": p.source_type or "arxiv",
         "title": p.title,
         "authors": p.authors or [],
         "published_date": p.published_date or "",
@@ -508,6 +724,8 @@ def paper_to_dict(p: Paper) -> dict:
     return {
         "id": p.id,
         "arxiv_id": p.arxiv_id,
+        "doi": p.doi or "",
+        "source_type": p.source_type or "arxiv",
         "title": p.title,
         "authors": p.authors or [],
         "abstract": p.abstract or "",
@@ -816,7 +1034,7 @@ def list_papers(
     if q:
         like = f"%{q}%"
         query = query.filter(
-            or_(Paper.title.ilike(like), Paper.abstract.ilike(like), Paper.arxiv_id.ilike(like))
+            or_(Paper.title.ilike(like), Paper.abstract.ilike(like), Paper.arxiv_id.ilike(like), Paper.doi.ilike(like))
         )
     if collection_id is not None:
         query = query.filter(Paper.collections.any(Collection.id == collection_id))
@@ -831,11 +1049,15 @@ def list_papers(
 
 @app.post("/api/papers")
 async def add_paper(req: AddPaperRequest, db: Session = Depends(get_db)):
+    lookup_key = paper_lookup_key(req.url, req.doi)
+    if not lookup_key:
+        raise HTTPException(status_code=400, detail="Enter an arXiv URL/ID or DOI")
+    label_input = (req.url or req.doi or lookup_key).strip()
     job, created = enqueue_job(
         db,
         "add_paper",
-        {"url": req.url.strip()},
-        label=f"Add paper {req.url.strip()}",
+        add_paper_payload(req.url, req.collection_id, req.doi),
+        label=f"Add paper {label_input}",
     )
     return {"job": job_to_dict(job), "queued": created}
 
@@ -857,6 +1079,10 @@ def update_paper(paper_id: int, req: UpdatePaperRequest, db: Session = Depends(g
         p.read = req.read
     if req.notes is not None:
         p.notes = req.notes
+    if req.url is not None:
+        p.url = req.url.strip()
+    if req.pdf_url is not None:
+        p.pdf_url = req.pdf_url.strip()
     if req.tag_ids is not None:
         p.tags = db.query(Tag).filter(Tag.id.in_(req.tag_ids)).all()
     if req.citation_count is not None:
@@ -1277,7 +1503,11 @@ async def cluster_papers(req: ClusterRequest, db: Session = Depends(get_db)):
 # ---------- BibTeX import ----------
 
 @app.post("/api/papers/import")
-async def import_bibtex(file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def import_bibtex(
+    file: UploadFile = File(...),
+    collection_id: Optional[int] = Form(None),
+    db: Session = Depends(get_db),
+):
     if not file.filename or not file.filename.lower().endswith(".bib"):
         raise HTTPException(status_code=400, detail="Please upload a .bib file")
     raw = await file.read()
@@ -1301,9 +1531,9 @@ async def import_bibtex(file: UploadFile = File(...), db: Session = Depends(get_
         job, _ = enqueue_job(
             db,
             "add_paper",
-            {"url": arxiv_id},
+            add_paper_payload(arxiv_id, collection_id),
             label=f"Import {entry.get('key') or arxiv_id}",
-            dedupe_key=f"add_paper:{arxiv_id}",
+            dedupe_key=f"add_paper:arxiv:{arxiv_id}",
         )
         queued_jobs.append(job_to_dict(job))
     return {
@@ -1352,15 +1582,23 @@ def get_job(job_id: int, db: Session = Depends(get_db)):
 
 
 @app.post("/api/jobs/{job_id}/retry")
-def retry_job(job_id: int, db: Session = Depends(get_db)):
+def retry_job(job_id: int, force: bool = Query(False), db: Session = Depends(get_db)):
     job = db.query(BackgroundJob).filter(BackgroundJob.id == job_id).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    if force:
+        cloned_job = clone_job_for_retry(db, job, force=True)
+        return job_to_dict(cloned_job)
+
+    if job.status != "failed":
+        raise HTTPException(status_code=400, detail="Only failed jobs can be retried directly. Use force retry to enqueue a fresh copy.")
+
     job.status = "queued"
     job.error = ""
     job.attempt_count = 0
     job.started_at = None
     job.completed_at = None
+    job.result = "{}"
     job.available_at = utcnow()
     job.updated_at = utcnow()
     db.commit()

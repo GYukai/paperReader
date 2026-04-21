@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
 import useStore from '../store'
 import MarkdownPreview from './MarkdownPreview'
-import { handleMarkdownShortcut } from '../utils/markdownEditing'
+import { handleMarkdownListEditing, handleMarkdownShortcut } from '../utils/markdownEditing'
 import useTextHistory from '../hooks/useTextHistory'
 import { openInDefaultApp } from '../utils/native'
 import { toBibTeXEntry } from '../utils/bibtex'
+import { getPaperIdentifierText, getPaperMetaLine } from '../utils/papers'
 
 function TagChip({ tag }) {
   return (
@@ -50,7 +51,7 @@ function RelationItem({ relation, groupName, onSelectPaper, onUpdateDescription,
       </button>
       <div className="related-relation-meta">
         <span className="related-direction">{relation.direction === 'incoming' ? '← from' : '→ to'}</span>
-        {relation.paper.authors?.[0] || 'Unknown'} · {relation.paper.published_date || relation.paper.arxiv_id || '—'}
+        {relation.paper.authors?.[0] || 'Unknown'} · {getPaperMetaLine(relation.paper)}
       </div>
       <div className="related-description-block">
         <div className="related-description-label">Graph label</div>
@@ -121,6 +122,9 @@ export default function PaperDetail({ paper }) {
   const [editingCitation, setEditingCitation] = useState(false)
   const [citationCountVal, setCitationCountVal] = useState(String(paper.citation_count ?? 0))
   const [citationSourceVal, setCitationSourceVal] = useState(paper.citation_source || '')
+  const [editingLinks, setEditingLinks] = useState(false)
+  const [sourceUrlVal, setSourceUrlVal] = useState(paper.url || '')
+  const [pdfUrlVal, setPdfUrlVal] = useState(paper.pdf_url || '')
   const notesRef = useRef(null)
   const {
     value: notesVal,
@@ -139,6 +143,11 @@ export default function PaperDetail({ paper }) {
     setCitationSourceVal(paper.citation_source || '')
     setEditingCitation(false)
   }, [paper.id, paper.citation_count, paper.citation_source])
+  useEffect(() => {
+    setSourceUrlVal(paper.url || '')
+    setPdfUrlVal(paper.pdf_url || '')
+    setEditingLinks(false)
+  }, [paper.id, paper.url, paper.pdf_url])
 
   // Focus textarea when editing starts
   useEffect(() => {
@@ -214,10 +223,27 @@ export default function PaperDetail({ paper }) {
     showToast('Citation info updated.')
   }
 
+  const saveLinks = async () => {
+    await updatePaper(paper.id, {
+      url: sourceUrlVal.trim(),
+      pdf_url: pdfUrlVal.trim(),
+    })
+    setEditingLinks(false)
+    showToast('Paper links updated.')
+  }
+
+  const cancelLinkEdit = () => {
+    setSourceUrlVal(paper.url || '')
+    setPdfUrlVal(paper.pdf_url || '')
+    setEditingLinks(false)
+  }
+
+  const identifierText = getPaperIdentifierText(paper)
+
   return (
     <div id="detail-view">
       <div id="detail-header">
-        <div id="detail-meta">arXiv:{paper.arxiv_id}</div>
+        <div id="detail-meta">{identifierText || `Paper #${paper.id}`}</div>
         <div id="detail-actions">
           <button
             className="btn-pdf"
@@ -226,10 +252,20 @@ export default function PaperDetail({ paper }) {
               recordOpen(paper, 'pdf')
             }}
             title="Open PDF (p)"
+            disabled={!paper.pdf_url}
           >
             PDF
           </button>
-          <button onClick={() => { window.open(paper.url, '_blank'); recordOpen(paper, 'abstract') }} title="Open abstract page">Abstract</button>
+          <button
+            onClick={async () => {
+              await openInDefaultApp(paper.url)
+              recordOpen(paper, 'abstract')
+            }}
+            title="Open abstract page"
+            disabled={!paper.url}
+          >
+            Abstract
+          </button>
           <button onClick={handleRefreshMetadata} title="Refresh metadata">Refresh</button>
           <button onClick={handleCopyBibTeX} title="Copy BibTeX reference">Copy BibTeX</button>
           <button onClick={handleOpenScholar} title="Search this title on Google Scholar">Scholar</button>
@@ -245,6 +281,50 @@ export default function PaperDetail({ paper }) {
           </button>
           <button className="btn-delete" onClick={handleDelete} title="Delete (D)">Delete</button>
         </div>
+      </div>
+
+      {/* Notes */}
+      <div className="detail-section">
+        <div className="detail-section-label">
+          Notes <span className="hint-small">(Enter to edit, e for overlay, Cmd+Enter to save)</span>
+          <button className="notes-expand-btn" onClick={() => openNotesModal(paper.id)} title="Open notes overlay">&#x26F6;</button>
+        </div>
+        {editingNotes ? (
+          <textarea
+            ref={notesRef}
+            id="detail-notes-editor"
+            value={notesVal}
+            onChange={(e) => setNotesVal(e.target.value)}
+            onBlur={saveNotes}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+                e.preventDefault()
+                if (e.shiftKey) {
+                  if (canRedoNotes) redoNotes()
+                } else if (canUndoNotes) {
+                  undoNotes()
+                }
+                return
+              }
+              if (handleMarkdownListEditing(e, notesRef.current, setNotesVal)) return
+              if (handleMarkdownShortcut(e, notesRef.current, setNotesVal)) return
+              if (e.key === 'Escape') saveNotes()
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveNotes()
+            }}
+            placeholder="Add notes..."
+          />
+        ) : (
+          <div
+            id="detail-notes"
+            className="markdown-body"
+            style={{ color: paper.notes ? 'var(--text2)' : 'var(--text3)' }}
+            onClick={startEditNotes}
+          >
+            {paper.notes
+              ? <MarkdownPreview>{paper.notes}</MarkdownPreview>
+              : '(no notes - press Enter to edit, or e for overlay)'}
+          </div>
+        )}
       </div>
 
       <div id="detail-title">{paper.title}</div>
@@ -294,53 +374,46 @@ export default function PaperDetail({ paper }) {
         )}
       </div>
 
+      <div className="detail-section">
+        <div className="detail-section-label">Links</div>
+        {editingLinks ? (
+          <div className="citation-edit-form">
+            <input
+              type="text"
+              value={sourceUrlVal}
+              onChange={(e) => setSourceUrlVal(e.target.value)}
+              placeholder="Source URL"
+            />
+            <input
+              type="text"
+              value={pdfUrlVal}
+              onChange={(e) => setPdfUrlVal(e.target.value)}
+              placeholder="PDF URL (leave blank if unknown)"
+            />
+            <button className="btn-secondary" onClick={saveLinks}>Save</button>
+            <button className="btn-secondary" onClick={cancelLinkEdit}>Cancel</button>
+          </div>
+        ) : (
+          <div className="detail-link-list">
+            <div className="detail-link-row">
+              <span className="detail-link-label">Source</span>
+              <span className={`detail-link-value${paper.url ? '' : ' empty'}`}>{paper.url || 'No source URL'}</span>
+            </div>
+            <div className="detail-link-row">
+              <span className="detail-link-label">PDF</span>
+              <span className={`detail-link-value${paper.pdf_url ? '' : ' empty'}`}>
+                {paper.pdf_url || 'No PDF link yet. Edit links to add one manually.'}
+              </span>
+            </div>
+            <button className="btn-secondary" onClick={() => setEditingLinks(true)}>Edit links</button>
+          </div>
+        )}
+      </div>
+
       {/* Tags */}
       <div id="detail-tags">
         {paper.tags.map((t) => <TagChip key={t.id} tag={t} />)}
         <button className="add-tag-btn" onClick={() => openTags({ mode: 'single', paperId: paper.id })}>+ tag</button>
-      </div>
-
-      {/* Notes */}
-      <div className="detail-section">
-        <div className="detail-section-label">
-          Notes <span className="hint-small">(Enter to edit, e for overlay, Cmd+Enter to save)</span>
-          <button className="notes-expand-btn" onClick={() => openNotesModal(paper.id)} title="Open notes overlay">&#x26F6;</button>
-        </div>
-        {editingNotes ? (
-          <textarea
-            ref={notesRef}
-            id="detail-notes-editor"
-            value={notesVal}
-            onChange={(e) => setNotesVal(e.target.value)}
-            onBlur={saveNotes}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
-                e.preventDefault()
-                if (e.shiftKey) {
-                  if (canRedoNotes) redoNotes()
-                } else if (canUndoNotes) {
-                  undoNotes()
-                }
-                return
-              }
-              if (handleMarkdownShortcut(e, notesRef.current, setNotesVal)) return
-              if (e.key === 'Escape') saveNotes()
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveNotes()
-            }}
-            placeholder="Add notes..."
-          />
-        ) : (
-          <div
-            id="detail-notes"
-            className="markdown-body"
-            style={{ color: paper.notes ? 'var(--text2)' : 'var(--text3)' }}
-            onClick={startEditNotes}
-          >
-            {paper.notes
-              ? <MarkdownPreview>{paper.notes}</MarkdownPreview>
-              : '(no notes - press Enter to edit, or e for overlay)'}
-          </div>
-        )}
       </div>
 
       {/* Related */}

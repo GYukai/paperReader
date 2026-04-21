@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Paper Reader Connector</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main class="popup">
+      <header class="header">
+        <h1>Paper Reader</h1>
+        <p>Save the current arXiv paper into your local library.</p>
+      </header>
+
+      <section class="panel">
+        <div class="label">Current page</div>
+        <div id="page-status" class="value">Checking tab...</div>
+        <div id="page-url" class="muted"></div>
+      </section>
+
+      <section class="panel">
+        <label class="label" for="backend-url">Backend URL</label>
+        <div class="row">
+          <input id="backend-url" type="url" spellcheck="false" placeholder="http://127.0.0.1:8765">
+          <button id="save-backend" class="secondary" type="button">Apply</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <label class="label" for="collection-id">Collection</label>
+        <select id="collection-id">
+          <option value="">None</option>
+        </select>
+      </section>
+
+      <section class="panel">
+        <div class="actions">
+          <button id="save-paper" class="primary" type="button" disabled>Save to Paper Reader</button>
+          <button id="close-popup" class="secondary" type="button">Close</button>
+        </div>
+        <a id="open-app" class="link" href="#" target="_blank" rel="noreferrer">Open app</a>
+      </section>
+
+      <section class="panel">
+        <div class="label">Status</div>
+        <div id="result" class="status">Ready.</div>
+        <div id="details" class="muted"></div>
+      </section>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+  </html>

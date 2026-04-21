@@ -4,6 +4,9 @@ import * as api from './api'
 import { COLUMN_DEFS, DEFAULT_COLUMN_WIDTHS, DEFAULT_VISIBLE_COLS } from './constants'
 
 const _inflight = new Map()
+let _toastTimer = null
+let _toastSeq = 0
+
 function dedupedRequest(key, fn) {
   if (_inflight.has(key)) return _inflight.get(key)
   const promise = fn().finally(() => _inflight.delete(key))
@@ -21,6 +24,11 @@ function jobAffectsPapers(job) {
 
 function jobStateSignature(job) {
   return `${job.id}:${job.status}:${job.updated_at}`
+}
+
+function normalizeCollectionId(value) {
+  const parsed = Number(value)
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null
 }
 
 // Helper: filter papers based on current filter state
@@ -103,9 +111,12 @@ const useStore = create(
       selectedJobId: null,
       jobs: [],
       jobsSignature: '',
+      pendingAddJump: null,
+      lastSubmittedPaperId: null,
       helpOpen: false,
       tagOverlayOpen: false,
       settingsOpen: false,
+      settingsSection: 'shortcuts',
       notesModalPaperId: null,
 
       // ── Toast ─────────────────────────────────────────────────────
@@ -420,8 +431,58 @@ const useStore = create(
           workspaceMode: 'papers',
           viewMode: s.paperViewBeforeGraph ?? s.viewMode,
         })),
-      openJobs: (selectedJobId = null) => set({ jobsOpen: true, selectedJobId }),
-      closeJobs: () => set({ jobsOpen: false }),
+      jumpToPaper: async (paperId, options = {}) => {
+        if (paperId == null) return null
+
+        const s = get()
+        const cachedPaper = s.papers.find((paper) => paper.id === paperId)
+          ?? s.similarView?.originalPapers.find((paper) => paper.id === paperId)
+          ?? null
+        const targetPaper = cachedPaper ?? await api.getPaper(paperId)
+        if (!targetPaper) return null
+
+        const preferredCollectionId = normalizeCollectionId(options.preferredCollectionId ?? options.collectionId)
+        const paperCollectionIds = targetPaper.collections?.map((collection) => collection.id) ?? []
+        const currentCollectionId = normalizeCollectionId(s.activeCollectionId)
+
+        let nextCollectionId = null
+        if (preferredCollectionId != null && paperCollectionIds.includes(preferredCollectionId)) {
+          nextCollectionId = preferredCollectionId
+        } else if (currentCollectionId != null && paperCollectionIds.includes(currentCollectionId)) {
+          nextCollectionId = currentCollectionId
+        } else {
+          nextCollectionId = paperCollectionIds[0] ?? null
+        }
+
+        const response = await api.getPapers('', nextCollectionId)
+        const nextPapers = response.papers ?? []
+        const targetExists = nextPapers.some((paper) => paper.id === paperId)
+        if (!targetExists) return null
+
+        set((state) => ({
+          workspaceMode: 'papers',
+          viewMode: state.workspaceMode === 'graph' ? (state.paperViewBeforeGraph ?? state.viewMode) : state.viewMode,
+          papers: nextPapers,
+          similarView: null,
+          query: '',
+          activeCollectionId: nextCollectionId,
+          filterMode: 'all',
+          filterTagId: null,
+          filterYearMin: null,
+          filterYearMax: null,
+          filterCitationMin: null,
+          filterCitationMax: null,
+          filterSimilarityMin: null,
+          selectedId: paperId,
+          selectedIds: [paperId],
+          selectionAnchorId: paperId,
+          editingNotes: false,
+          lastSubmittedPaperId: paperId,
+        }))
+        return targetPaper
+      },
+      openJobs: (selectedJobId = null) => set({ settingsOpen: true, settingsSection: 'jobs', selectedJobId, jobsOpen: false }),
+      closeJobs: () => set({ jobsOpen: false, settingsOpen: false }),
       selectJob: (selectedJobId) => set({ selectedJobId }),
       openHelp: () => set({ helpOpen: true }),
       closeHelp: () => set({ helpOpen: false }),
@@ -429,8 +490,9 @@ const useStore = create(
       closeCluster: () => set({ clusterView: null }),
       openTagOverlay: () => set({ tagOverlayOpen: true }),
       closeTagOverlay: () => set({ tagOverlayOpen: false }),
-      openSettings: () => set({ settingsOpen: true }),
+      openSettings: (settingsSection = 'shortcuts') => set({ settingsOpen: true, settingsSection }),
       closeSettings: () => set({ settingsOpen: false }),
+      setSettingsSection: (settingsSection) => set({ settingsSection }),
       openNotesModal: (paperId) => set({ notesModalPaperId: paperId }),
       closeNotesModal: () => set({ notesModalPaperId: null }),
       setTagSlot: (digit, tagId) => set((s) => ({ tagSlots: { ...s.tagSlots, [String(digit)]: tagId ?? null } })),
@@ -449,9 +511,26 @@ const useStore = create(
       },
 
       // ── Toast ─────────────────────────────────────────────────────
-      showToast: (text, isError = false) => {
-        set({ toastMsg: { text, isError } })
-        setTimeout(() => set({ toastMsg: null }), 2500)
+      showToast: (text, isError = false, options = {}) => {
+        const duration = options.duration ?? 2500
+        const toastId = ++_toastSeq
+        if (_toastTimer) {
+          window.clearTimeout(_toastTimer)
+          _toastTimer = null
+        }
+        set({ toastMsg: { id: toastId, text, isError } })
+        if (duration == null) return
+        _toastTimer = window.setTimeout(() => {
+          set((state) => (state.toastMsg?.id === toastId ? { toastMsg: null } : {}))
+          _toastTimer = null
+        }, duration)
+      },
+      hideToast: () => {
+        if (_toastTimer) {
+          window.clearTimeout(_toastTimer)
+          _toastTimer = null
+        }
+        set({ toastMsg: null })
       },
 
       // ── Notes ─────────────────────────────────────────────────────
@@ -487,18 +566,44 @@ const useStore = create(
             && ['completed', 'failed'].includes(job.status)
             && (!prev || prev.status !== job.status)
         })
+        const pendingAddJump = get().pendingAddJump
+        const pendingJob = pendingAddJump ? jobs.find((job) => job.id === pendingAddJump.jobId) ?? null : null
         set((s) => ({
           jobs,
           jobsSignature: nextSignature,
           selectedJobId: s.selectedJobId ?? jobs[0]?.id ?? null,
         }))
+        if (pendingJob?.status === 'completed' && pendingJob.result?.paper_id != null) {
+          set({
+            pendingAddJump: null,
+            lastSubmittedPaperId: pendingJob.result.paper_id,
+            jobsOpen: false,
+          })
+          const paper = await get().jumpToPaper(pendingJob.result.paper_id, {
+            preferredCollectionId: pendingAddJump?.collectionId,
+          })
+          if (paper) {
+            get().showToast(pendingJob.result?.created ? 'Paper added and selected.' : 'Existing paper selected.')
+          }
+          return
+        }
+        if (pendingJob?.status === 'failed') {
+          set({ pendingAddJump: null })
+          get().showToast('Add paper failed. Check Settings > Jobs for details.', true)
+          return
+        }
         if (changedRelevantJob) {
           await get().loadPapers()
         }
       },
 
-      addPaper: async (url) => {
-        const result = await api.addPaper(url)
+      addPaper: async ({ url = '', doi = '', collectionId = null } = {}) => {
+        const result = await api.addPaper({ url, doi, collectionId })
+        set({
+          pendingAddJump: result.job?.id != null
+            ? { jobId: result.job.id, collectionId: normalizeCollectionId(collectionId) }
+            : null,
+        })
         await get().loadJobs()
         return result
       },
@@ -509,8 +614,8 @@ const useStore = create(
         return result
       },
 
-      retryJob: async (id) => {
-        const job = await api.retryJob(id)
+      retryJob: async (id, force = false) => {
+        const job = await api.retryJob(id, force)
         await get().loadJobs()
         return job
       },

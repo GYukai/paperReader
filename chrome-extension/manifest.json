@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "Paper Reader Connector",
+  "version": "0.1.0",
+  "description": "Save arXiv papers into the local Paper Reader library.",
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://arxiv.org/*",
+    "http://127.0.0.1:8765/*",
+    "http://localhost:8765/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "quick-save-page": {
+      "suggested_key": {
+        "default": "Ctrl+S",
+        "mac": "Command+S"
+      },
+      "description": "Save the current arXiv page to Paper Reader"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://arxiv.org/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Save to Paper Reader",
+    "default_popup": "popup.html"
+  }
+}

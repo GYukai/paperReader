@@ -25,7 +25,8 @@ export const getPapers = (q = '', collectionId = null) => {
   if (collectionId !== null) params.set('collection_id', collectionId)
   return request('GET', `/api/papers?${params}`)
 }
-export const addPaper = (url) => request('POST', '/api/papers', { url })
+export const addPaper = ({ url = '', doi = '', collectionId = null } = {}) =>
+  request('POST', '/api/papers', { url, doi, collection_id: collectionId })
 export const getPaper = (id) => request('GET', `/api/papers/${id}`)
 export const updatePaper = (id, data) => request('PATCH', `/api/papers/${id}`, data)
 export const deletePaper = (id) => request('DELETE', `/api/papers/${id}`)
@@ -69,9 +70,10 @@ export const addToCollection = (paperId, colId) =>
 export const removeFromCollection = (paperId, colId) =>
   request('DELETE', `/api/papers/${paperId}/collections/${colId}`)
 
-export async function importBib(file) {
+export async function importBib(file, collectionId = null) {
   const formData = new FormData()
   formData.append('file', file)
+  if (collectionId != null) formData.append('collection_id', String(collectionId))
   const res = await fetch('/api/papers/import', { method: 'POST', body: formData })
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }))
@@ -81,4 +83,4 @@ export async function importBib(file) {
 }
 export const getJobs = (limit = 120) => request('GET', `/api/jobs?limit=${limit}`)
 export const getJob = (id) => request('GET', `/api/jobs/${id}`)
-export const retryJob = (id) => request('POST', `/api/jobs/${id}/retry`)
+export const retryJob = (id, force = false) => request('POST', `/api/jobs/${id}/retry${force ? '?force=true' : ''}`)

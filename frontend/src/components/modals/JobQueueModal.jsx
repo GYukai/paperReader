@@ -14,7 +14,7 @@ function prettyJobType(type) {
 
 export default function JobQueueModal() {
   const {
-    jobs, selectedJobId, closeJobs, selectJob, loadJobs, retryJob, showToast, selectPaper,
+    jobs, selectedJobId, closeJobs, selectJob, loadJobs, retryJob, showToast, jumpToPaper,
   } = useStore()
 
   useEffect(() => {
@@ -89,12 +89,14 @@ export default function JobQueueModal() {
                 {selectedJob.result?.paper_id && (
                   <button
                     className="btn-secondary"
-                    onClick={() => {
-                      selectPaper(selectedJob.result.paper_id)
+                    onClick={async () => {
+                      await jumpToPaper(selectedJob.result.paper_id, {
+                        preferredCollectionId: selectedJob.result?.collection_ids?.[0] ?? selectedJob.payload?.collection_ids?.[0] ?? null,
+                      })
                       closeJobs()
                     }}
                   >
-                    Select Paper
+                    Jump to Paper
                   </button>
                 )}
                 {selectedJob.status === 'failed' && (

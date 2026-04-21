@@ -42,6 +42,13 @@ def ensure_schema():
             conn.execute(text("ALTER TABLE papers ADD COLUMN abstract_embedding TEXT DEFAULT ''"))
         if "embedding_model" not in paper_columns:
             conn.execute(text("ALTER TABLE papers ADD COLUMN embedding_model TEXT DEFAULT ''"))
+        if "doi" not in paper_columns:
+            conn.execute(text("ALTER TABLE papers ADD COLUMN doi TEXT"))
+        conn.execute(text("UPDATE papers SET doi = NULL WHERE doi = ''"))
+        if "source_type" not in paper_columns:
+            conn.execute(text("ALTER TABLE papers ADD COLUMN source_type TEXT DEFAULT 'arxiv'"))
+        conn.execute(text("UPDATE papers SET source_type = 'arxiv' WHERE source_type IS NULL OR source_type = ''"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_papers_doi ON papers (doi)"))
 
         relation_columns = {row[1] for row in conn.execute(text("PRAGMA table_info(paper_relations)"))}
         if "description" not in relation_columns:
@@ -55,6 +62,7 @@ def ensure_schema():
                 label TEXT NOT NULL DEFAULT '',
                 payload TEXT NOT NULL DEFAULT '{}',
                 result TEXT NOT NULL DEFAULT '{}',
+                attempt_history TEXT NOT NULL DEFAULT '[]',
                 error TEXT DEFAULT '',
                 dedupe_key TEXT,
                 paper_id INTEGER,
@@ -94,6 +102,8 @@ def ensure_schema():
             conn.execute(text("ALTER TABLE background_jobs ADD COLUMN label TEXT NOT NULL DEFAULT ''"))
         if "result" not in job_columns:
             conn.execute(text("ALTER TABLE background_jobs ADD COLUMN result TEXT NOT NULL DEFAULT '{}'"))
+        if "attempt_history" not in job_columns:
+            conn.execute(text("ALTER TABLE background_jobs ADD COLUMN attempt_history TEXT NOT NULL DEFAULT '[]'"))
         if "error" not in job_columns:
             conn.execute(text("ALTER TABLE background_jobs ADD COLUMN error TEXT DEFAULT ''"))
 

@@ -75,11 +75,20 @@ function CollectionNode({ col, depth }) {
   )
 }
 
+function timeAgo(iso) {
+  const secs = Math.floor((Date.now() - new Date(iso)) / 1000)
+  if (secs < 60) return 'just now'
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`
+  if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`
+  return `${Math.floor(secs / 86400)}d ago`
+}
+
 export default function CollectionsSidebar({ width }) {
-  const { collections, activeCollectionId, setActiveCollection, createCollection } = useStore()
+  const { collections, activeCollectionId, setActiveCollection, createCollection, openSettings, recentOpens } = useStore()
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState('#6366f1')
+  const [recentOpen, setRecentOpen] = useState(true)
 
   const roots = collections.filter((c) => !c.parent_id)
 
@@ -95,40 +104,71 @@ export default function CollectionsSidebar({ width }) {
     <div id="collections-sidebar" style={{ width }}>
       <div className="sidebar-header">Collections</div>
 
-      <div
-        className={`collection-item all-papers${activeCollectionId === null ? ' active' : ''}`}
-        onClick={() => setActiveCollection(null)}
-      >
-        <span className="col-all-icon">⊟</span>
-        <span className="col-name">All Papers</span>
+      <div className="sidebar-scroll">
+        <div
+          className={`collection-item all-papers${activeCollectionId === null ? ' active' : ''}`}
+          onClick={() => setActiveCollection(null)}
+        >
+          <span className="col-all-icon">⊟</span>
+          <span className="col-name">All Papers</span>
+        </div>
+
+        {roots.map((col) => (
+          <CollectionNode key={col.id} col={col} depth={0} />
+        ))}
+
+        {creating ? (
+          <div className="col-create-row">
+            <input
+              className="col-create-input"
+              placeholder="Collection name"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') submitCreate(); if (e.key === 'Escape') setCreating(false) }}
+              autoFocus
+            />
+            <input
+              type="color"
+              value={newColor}
+              onChange={(e) => setNewColor(e.target.value)}
+              className="col-create-color"
+            />
+            <button className="col-create-ok" onClick={submitCreate}>✓</button>
+            <button className="col-create-cancel" onClick={() => setCreating(false)}>✕</button>
+          </div>
+        ) : (
+          <button className="col-add-btn" onClick={() => setCreating(true)}>+ New Collection</button>
+        )}
+
+        {recentOpens.length > 0 && (
+          <div className="recent-section">
+            <div className="recent-header" onClick={() => setRecentOpen((v) => !v)}>
+              <span className="recent-toggle">{recentOpen ? '▾' : '▸'}</span>
+              Recent
+            </div>
+            {recentOpen && recentOpens.map((entry, i) => (
+              <a
+                key={i}
+                className="recent-item"
+                href={entry.url}
+                target="_blank"
+                rel="noreferrer"
+                title={entry.title}
+              >
+                <span className={`recent-badge ${entry.type}`}>{entry.type === 'pdf' ? 'PDF' : 'Web'}</span>
+                <span className="recent-title">{entry.title}</span>
+                <span className="recent-time">{timeAgo(entry.openedAt)}</span>
+              </a>
+            ))}
+          </div>
+        )}
       </div>
 
-      {roots.map((col) => (
-        <CollectionNode key={col.id} col={col} depth={0} />
-      ))}
-
-      {creating ? (
-        <div className="col-create-row">
-          <input
-            className="col-create-input"
-            placeholder="Collection name"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') submitCreate(); if (e.key === 'Escape') setCreating(false) }}
-            autoFocus
-          />
-          <input
-            type="color"
-            value={newColor}
-            onChange={(e) => setNewColor(e.target.value)}
-            className="col-create-color"
-          />
-          <button className="col-create-ok" onClick={submitCreate}>✓</button>
-          <button className="col-create-cancel" onClick={() => setCreating(false)}>✕</button>
-        </div>
-      ) : (
-        <button className="col-add-btn" onClick={() => setCreating(true)}>+ New Collection</button>
-      )}
+      <div className="sidebar-footer">
+        <button className="sidebar-settings-btn" onClick={openSettings} title="Settings">
+          ⚙ Settings
+        </button>
+      </div>
     </div>
   )
 }

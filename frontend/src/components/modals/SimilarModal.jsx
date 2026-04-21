@@ -3,6 +3,10 @@ import Modal from './Modal'
 import useStore from '../../store'
 import * as api from '../../api'
 
+function formatSimilarity(value) {
+  return value != null ? value.toFixed(4) : '—'
+}
+
 export default function SimilarModal({ paper }) {
   const { closeSimilar, selectPaper } = useStore()
   const [similars, setSimilars] = useState(null)
@@ -29,7 +33,7 @@ export default function SimilarModal({ paper }) {
             <div key={p.id} className="similar-item" onClick={() => { closeSimilar(); selectPaper(p.id) }}>
               <div className="similar-item-title">{p.title}</div>
               <div className="similar-item-meta">
-                {p.authors.length ? (p.authors.length > 2 ? p.authors[0] + ' et al.' : p.authors.join(', ')) : '—'} · {p.published_date} · similarity {(p.similarity * 100).toFixed(1)}%
+                {p.authors.length ? (p.authors.length > 2 ? p.authors[0] + ' et al.' : p.authors.join(', ')) : '—'} · {p.published_date} · raw {formatSimilarity(p.raw_similarity)} · norm {formatSimilarity(p.normalized_similarity)}
                 {p.tags.map((t) => (
                   <span key={t.id} className="tag-chip" style={{ background: t.color + '33', color: t.color, marginLeft: 6 }}>{t.name}</span>
                 ))}

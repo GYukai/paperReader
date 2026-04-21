@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import useStore from '../store'
 import { openInDefaultApp } from '../utils/native'
+import { getPaperIdentifierText } from '../utils/papers'
 
 export function useKeyboard() {
   useEffect(() => {
@@ -12,9 +13,13 @@ export function useKeyboard() {
     )
 
     const toMarkdownLink = (paper) => {
-      const title = escapeMarkdownLabel(paper.title || 'Untitled')
-      const url = paper.pdf_url || ''
-      return `[${title}](<${url}>)`
+      const identifier = getPaperIdentifierText(paper)
+      const label = identifier
+        ? `[${identifier}] ${paper.title || 'Untitled'}`
+        : (paper.title || 'Untitled')
+      const title = escapeMarkdownLabel(label)
+      const url = paper.url || paper.pdf_url || ''
+      return `[${title}](${url})`
     }
 
     const copyText = async (text) => {
@@ -121,23 +126,23 @@ export function useKeyboard() {
         if (inInput) return
         if (selectedPapers.length === 0) return
 
-        const papersWithPdf = selectedPapers.filter((item) => item.pdf_url)
-        if (papersWithPdf.length === 0) {
+        const papersWithLink = selectedPapers.filter((item) => item.url || item.pdf_url)
+        if (papersWithLink.length === 0) {
           e.preventDefault()
-          s.showToast('Selected paper has no PDF link to copy.', true)
+          s.showToast('Selected paper has no link to copy.', true)
           return
         }
 
         e.preventDefault()
         try {
-          await copyText(papersWithPdf.map(toMarkdownLink).join('\n'))
+          await copyText(papersWithLink.map(toMarkdownLink).join('\n'))
           s.showToast(
-            papersWithPdf.length === 1
-              ? 'Copied markdown PDF link.'
-              : `Copied ${papersWithPdf.length} markdown PDF links.`
+            papersWithLink.length === 1
+              ? 'Copied markdown paper link.'
+              : `Copied ${papersWithLink.length} markdown paper links.`
           )
         } catch (error) {
-          s.showToast(error?.message || 'Failed to copy markdown PDF link.', true)
+          s.showToast(error?.message || 'Failed to copy markdown paper link.', true)
         }
         return
       }

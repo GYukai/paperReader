@@ -183,7 +183,7 @@ export default function Toolbar() {
           <button id="btn-refresh-meta" onClick={handleRefreshMetadata} title="Refresh citations and embeddings">
             Refresh
           </button>
-          <button id="btn-open-jobs" onClick={() => openJobs()} title="Open job queue">
+          <button id="btn-open-jobs" onClick={() => openJobs()} title="Open jobs in settings">
             Queue
           </button>
           <button id="btn-open-graph" onClick={handleOpenGraph} title="Graph current view">
