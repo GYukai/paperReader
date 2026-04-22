@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useRef } from 'react'
+import { useMemo, useEffect, useRef, useState } from 'react'
 import useStore, { filterPapers } from '../store'
 import { COLUMN_DEFS } from '../constants'
 import { getPaperIdentifierText, getPaperMetaLine } from '../utils/papers'
@@ -88,10 +88,38 @@ function TableView({ papers }) {
   const {
     selectedId, selectedIds, selectPaper, selectAllPapers, setSelectedIds,
     visibleCols, columnWidths, sortCol, sortDir, setSort, setColumnWidth,
-    similarView, addPaperRelation, showToast, openNotesModal,
+    toggleCol, reorderVisibleCols, similarView, addPaperRelation, showToast, openNotesModal,
   } = useStore()
+  const [draggedColId, setDraggedColId] = useState(null)
+  const [columnMenu, setColumnMenu] = useState(null)
+  const suppressHeaderClickRef = useRef(false)
 
-  const visibleDefs = COLUMN_DEFS.filter((c) => visibleCols.includes(c.id))
+  const columnById = useMemo(() => new Map(COLUMN_DEFS.map((col) => [col.id, col])), [])
+  const visibleDefs = useMemo(() => (
+    visibleCols
+      .map((id) => columnById.get(id))
+      .filter(Boolean)
+  ), [columnById, visibleCols])
+
+  useEffect(() => {
+    if (!columnMenu) return undefined
+    const close = () => setColumnMenu(null)
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') close()
+    }
+    window.addEventListener('click', close)
+    window.addEventListener('blur', close)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('click', close)
+      window.removeEventListener('blur', close)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [columnMenu])
 
   const startResize = (col, event) => {
     event.preventDefault()
@@ -111,6 +139,27 @@ function TableView({ papers }) {
 
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
+  }
+
+  const handleHeaderDragStart = (col, event) => {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', col.id)
+    setDraggedColId(col.id)
+  }
+
+  const handleHeaderDrop = (targetCol, event) => {
+    event.preventDefault()
+    const sourceColId = event.dataTransfer.getData('text/plain') || draggedColId
+    setDraggedColId(null)
+    if (!sourceColId || sourceColId === targetCol.id) return
+    suppressHeaderClickRef.current = true
+    reorderVisibleCols(sourceColId, targetCol.id)
+  }
+
+  const openColumnMenu = (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setColumnMenu({ x: event.clientX, y: event.clientY })
   }
 
   const sorted = useMemo(() => {
@@ -146,49 +195,95 @@ function TableView({ papers }) {
   }
 
   return (
-    <table className="paper-table">
-      <thead>
-        <tr>
-          <th style={{ width: '34px' }}>
-            {!isRelatedPicker ? (
-              <SelectBox
-                checked={allSelected}
-                title={allSelected ? 'Clear current view selection' : 'Select all in current view'}
-                onChange={() => (allSelected ? setSelectedIds([]) : selectAllPapers(sortedIds))}
-              />
-            ) : null}
-          </th>
-          {visibleDefs.map((col) => (
-            <th
-              key={col.id}
-              style={{ width: `${columnWidths[col.id] ?? col.width}px` }}
-              className={col.sortable ? `sortable${sortCol === col.id ? ` sort-${sortDir}` : ''}` : ''}
-              onClick={() => col.sortable && setSort(col.id)}
-            >
-              {col.label}
-              <span className="col-resizer" onMouseDown={(e) => startResize(col, e)} />
+    <>
+      <table className="paper-table">
+        <thead>
+          <tr>
+            <th style={{ width: '34px' }}>
+              {!isRelatedPicker ? (
+                <SelectBox
+                  checked={allSelected}
+                  title={allSelected ? 'Clear current view selection' : 'Select all in current view'}
+                  onChange={() => (allSelected ? setSelectedIds([]) : selectAllPapers(sortedIds))}
+                />
+              ) : null}
             </th>
+            {visibleDefs.map((col) => (
+              <th
+                key={col.id}
+                style={{ width: `${columnWidths[col.id] ?? col.width}px` }}
+                className={[
+                  col.sortable ? `sortable${sortCol === col.id ? ` sort-${sortDir}` : ''}` : '',
+                  'draggable-col',
+                  draggedColId === col.id ? 'is-dragging' : '',
+                ].filter(Boolean).join(' ')}
+                draggable
+                title="Drag to reorder columns"
+                onDragStart={(e) => handleHeaderDragStart(col, e)}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                }}
+                onDrop={(e) => handleHeaderDrop(col, e)}
+                onDragEnd={() => setDraggedColId(null)}
+                onContextMenu={openColumnMenu}
+                onClick={() => {
+                  if (suppressHeaderClickRef.current) {
+                    suppressHeaderClickRef.current = false
+                    return
+                  }
+                  if (col.sortable) setSort(col.id)
+                }}
+              >
+                {col.label}
+                <span className="col-resizer" draggable={false} onMouseDown={(e) => startResize(col, e)} />
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((paper, index) => (
+            <TableRow
+              key={paper.id}
+              paper={paper}
+              rowIndex={index + 1}
+              visibleDefs={visibleDefs}
+              isSelected={selectedIds.includes(paper.id)}
+              isFocused={paper.id === selectedId}
+              onSelect={selectPaper}
+              orderedIds={sortedIds}
+              onAddRelated={handleAddRelated}
+              isRelatedPicker={isRelatedPicker}
+              onOpenNotes={openNotesModal}
+            />
           ))}
-        </tr>
-      </thead>
-      <tbody>
-        {sorted.map((paper, index) => (
-          <TableRow
-            key={paper.id}
-            paper={paper}
-            rowIndex={index + 1}
-            visibleDefs={visibleDefs}
-            isSelected={selectedIds.includes(paper.id)}
-            isFocused={paper.id === selectedId}
-            onSelect={selectPaper}
-            orderedIds={sortedIds}
-            onAddRelated={handleAddRelated}
-            isRelatedPicker={isRelatedPicker}
-            onOpenNotes={openNotesModal}
-          />
-        ))}
-      </tbody>
-    </table>
+        </tbody>
+      </table>
+      {columnMenu && (
+        <div
+          className="app-context-menu column-context-menu"
+          style={{ left: columnMenu.x, top: columnMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="context-menu-title">Visible columns</div>
+          {COLUMN_DEFS.map((col) => {
+            const checked = visibleCols.includes(col.id)
+            return (
+              <button
+                key={col.id}
+                disabled={col.alwaysOn}
+                onClick={() => {
+                  if (!col.alwaysOn) toggleCol(col.id)
+                }}
+              >
+                <span className="context-menu-check">{checked ? '✓' : ''}</span>
+                <span>{col.id === 'read' ? 'Read status' : col.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </>
   )
 }
 

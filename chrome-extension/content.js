@@ -51,6 +51,7 @@ function buildUi() {
   root.id = ROOT_ID
   root.innerHTML = `
     <div class="prc-card">
+      <button class="prc-close" type="button" aria-label="Close Paper Reader card">×</button>
       <div class="prc-body">
         <p class="prc-eyebrow">Paper Reader</p>
         <h2 class="prc-title">Save this paper</h2>
@@ -77,6 +78,7 @@ function buildUi() {
     meta: root.querySelector('.prc-meta'),
     collection: root.querySelector('.prc-select'),
     button: root.querySelector('.prc-button'),
+    closeButton: root.querySelector('.prc-close'),
     openApp: root.querySelector('.prc-link'),
     status: root.querySelector('.prc-status'),
     detail: root.querySelector('.prc-detail'),
@@ -129,10 +131,18 @@ async function init() {
   const arxivId = extractArxivId(window.location.href)
   if (!arxivId) return
 
+  try {
+    const savedResponse = await runtimeMessage({ type: 'checkSavedPaper', arxivId })
+    if (savedResponse.saved) return
+  } catch (_error) {
+    // If the local backend is unavailable, keep the save card visible.
+  }
+
   const ui = buildUi()
   if (!ui) return
   let syncTimer = null
   let dismissTimer = null
+  let closeOnOutsideClick = true
 
   const stop = () => {
     if (syncTimer != null) {
@@ -144,6 +154,7 @@ async function init() {
       dismissTimer = null
     }
     document.removeEventListener('keydown', handleKeyDown, true)
+    document.removeEventListener('pointerdown', handlePointerDown, true)
   }
 
   const scheduleDismissIfDone = (phase) => {
@@ -171,6 +182,13 @@ async function init() {
     }
   }
 
+  const handlePointerDown = (event) => {
+    if (!closeOnOutsideClick) return
+    if (event.target && ui.root.contains(event.target)) return
+    ui.root.remove()
+    stop()
+  }
+
   ui.meta.textContent = `${arxivId} · ${pageTitle()}`
 
   try {
@@ -193,6 +211,11 @@ async function init() {
     })
   })
 
+  ui.closeButton.addEventListener('click', () => {
+    ui.root.remove()
+    stop()
+  })
+
   ui.button.addEventListener('click', () => {
     void saveCurrentPage(ui, arxivId, scheduleDismissIfDone)
   })
@@ -201,6 +224,7 @@ async function init() {
     try {
       const response = await runtimeMessage({ type: 'getState' })
       const state = response.state || {}
+      closeOnOutsideClick = response.closeOnOutsideClick !== false
       if (state.arxivId && state.arxivId !== arxivId) {
         scheduleDismissIfDone(renderState(ui, { phase: 'idle', message: 'Ready to save.' }, arxivId))
         return
@@ -214,6 +238,7 @@ async function init() {
   await sync()
   syncTimer = window.setInterval(sync, 1500)
   document.addEventListener('keydown', handleKeyDown, true)
+  document.addEventListener('pointerdown', handlePointerDown, true)
 }
 
 init().catch(() => {})

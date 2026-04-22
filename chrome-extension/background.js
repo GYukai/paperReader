@@ -2,6 +2,7 @@ const DEFAULT_BACKEND_URL = 'http://127.0.0.1:8765'
 const STATE_KEY = 'paperReaderConnectorState'
 const BACKEND_KEY = 'paperReaderBackendUrl'
 const COLLECTION_KEY = 'paperReaderCollectionId'
+const CLOSE_ON_OUTSIDE_CLICK_KEY = 'paperReaderCloseOnOutsideClick'
 
 let memoryState = {
   phase: 'idle',
@@ -78,6 +79,17 @@ async function setSelectedCollectionId(value) {
   return collectionId
 }
 
+async function getCloseOnOutsideClick() {
+  const stored = await storageGet([CLOSE_ON_OUTSIDE_CLICK_KEY])
+  return stored[CLOSE_ON_OUTSIDE_CLICK_KEY] !== false
+}
+
+async function setCloseOnOutsideClick(value) {
+  const enabled = value !== false
+  await storageSet({ [CLOSE_ON_OUTSIDE_CLICK_KEY]: enabled })
+  return enabled
+}
+
 async function getState() {
   const stored = await storageGet([STATE_KEY])
   if (stored[STATE_KEY]) {
@@ -130,6 +142,20 @@ async function fetchCollections(backendUrl) {
 
 function buildQueuedMessage(queued) {
   return queued ? 'Paper queued.' : 'Paper job already queued.'
+}
+
+function normalizeArxivId(value) {
+  return String(value || '').trim().replace(/v\d+$/i, '')
+}
+
+async function findSavedPaper(arxivId) {
+  const targetId = normalizeArxivId(arxivId)
+  if (!targetId) return null
+
+  const backendUrl = await getBackendUrl()
+  const params = new URLSearchParams({ q: targetId, limit: '8' })
+  const response = await apiRequest(backendUrl, `/api/papers?${params.toString()}`)
+  return (response.papers || []).find((paper) => normalizeArxivId(paper.arxiv_id) === targetId) || null
 }
 
 async function saveArxivPage(url, collectionId = null) {
@@ -199,6 +225,9 @@ function queryActiveTab() {
 chrome.runtime.onInstalled.addListener(async () => {
   const backendUrl = await getBackendUrl()
   await storageSet({ [BACKEND_KEY]: backendUrl })
+  if ((await storageGet([CLOSE_ON_OUTSIDE_CLICK_KEY]))[CLOSE_ON_OUTSIDE_CLICK_KEY] == null) {
+    await setCloseOnOutsideClick(true)
+  }
   await getState()
   setBadge('')
 })
@@ -224,8 +253,13 @@ chrome.commands.onCommand.addListener(async (command) => {
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   ;(async () => {
     if (message.type === 'getState') {
-      const [state, backendUrl, collectionId] = await Promise.all([getState(), getBackendUrl(), getSelectedCollectionId()])
-      sendResponse({ ok: true, state, backendUrl, collectionId })
+      const [state, backendUrl, collectionId, closeOnOutsideClick] = await Promise.all([
+        getState(),
+        getBackendUrl(),
+        getSelectedCollectionId(),
+        getCloseOnOutsideClick(),
+      ])
+      sendResponse({ ok: true, state, backendUrl, collectionId, closeOnOutsideClick })
       return
     }
 
@@ -245,6 +279,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === 'setCollectionId') {
       const collectionId = await setSelectedCollectionId(message.collectionId)
       sendResponse({ ok: true, collectionId })
+      return
+    }
+
+    if (message.type === 'setCloseOnOutsideClick') {
+      const closeOnOutsideClick = await setCloseOnOutsideClick(message.enabled)
+      sendResponse({ ok: true, closeOnOutsideClick })
+      return
+    }
+
+    if (message.type === 'checkSavedPaper') {
+      const paper = await findSavedPaper(message.arxivId)
+      sendResponse({ ok: true, saved: Boolean(paper), paper: paper || null })
       return
     }
 

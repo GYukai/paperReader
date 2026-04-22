@@ -39,6 +39,11 @@ export function useKeyboard() {
       document.body.removeChild(textarea)
     }
 
+    const hasActiveTextSelection = () => {
+      const selection = window.getSelection?.()
+      return Boolean(selection && !selection.isCollapsed && selection.toString())
+    }
+
     const openTagEditor = (state, paper, hasMultiSelection) => {
       if (hasMultiSelection) state.openTags({ mode: 'batch', paperIds: state.selectedIds })
       else if (paper) state.openTags({ mode: 'single', paperId: paper.id })
@@ -124,6 +129,7 @@ export function useKeyboard() {
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
         if (inInput) return
+        if (hasActiveTextSelection()) return
         if (selectedPapers.length === 0) return
 
         const papersWithLink = selectedPapers.filter((item) => item.url || item.pdf_url)

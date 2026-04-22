@@ -599,6 +599,65 @@ html, body, #root {
 }
 .col-pick-item.checked .col-pick-check { background: var(--accent); border-color: var(--accent); color: #fff; }
 
+/* App context menus */
+.app-context-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 190px;
+  max-height: min(70vh, 440px);
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg2);
+  box-shadow: 0 14px 40px rgba(0,0,0,0.42);
+}
+.app-context-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text2);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.app-context-menu button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.app-context-menu button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.context-menu-separator {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--border);
+}
+.context-menu-title {
+  padding: 5px 9px 7px;
+  color: var(--text3);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.context-menu-check {
+  width: 14px;
+  color: var(--accent);
+  text-align: center;
+  flex-shrink: 0;
+}
+.column-context-menu {
+  min-width: 180px;
+}
+
 #list-footer {
   padding: 4px 10px;
   font-size: 11px;
@@ -782,6 +841,18 @@ html, body, #root {
 .paper-table th.sortable:hover { color: var(--text); }
 .paper-table th.sort-asc::after  { content: " ↑"; color: var(--accent); }
 .paper-table th.sort-desc::after { content: " ↓"; color: var(--accent); }
+.paper-table th.draggable-col {
+  cursor: grab;
+}
+.paper-table th.draggable-col.sortable {
+  cursor: grab;
+}
+.paper-table th.draggable-col:active {
+  cursor: grabbing;
+}
+.paper-table th.draggable-col.is-dragging {
+  opacity: 0.55;
+}
 .col-resizer {
   position: absolute;
   top: 0;

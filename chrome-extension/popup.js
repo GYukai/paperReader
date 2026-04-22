@@ -5,6 +5,7 @@ const elements = {
   pageUrl: document.getElementById('page-url'),
   backendUrl: document.getElementById('backend-url'),
   collectionId: document.getElementById('collection-id'),
+  closeOnOutsideClick: document.getElementById('close-on-outside-click'),
   saveBackend: document.getElementById('save-backend'),
   savePaper: document.getElementById('save-paper'),
   closePopup: document.getElementById('close-popup'),
@@ -127,6 +128,7 @@ function renderCollections(collections, selectedCollectionId) {
 async function loadState() {
   const response = await runtimeMessage({ type: 'getState' })
   elements.backendUrl.value = response.backendUrl || DEFAULT_BACKEND_URL
+  elements.closeOnOutsideClick.checked = response.closeOnOutsideClick !== false
   updateOpenAppLink(response.backendUrl || DEFAULT_BACKEND_URL)
   renderState(response.state || {})
 }
@@ -151,6 +153,14 @@ async function applyCollectionId() {
   const response = await runtimeMessage({ type: 'setCollectionId', collectionId })
   elements.collectionId.value = response.collectionId == null ? '' : String(response.collectionId)
   return response.collectionId
+}
+
+async function applyCloseOnOutsideClick() {
+  const response = await runtimeMessage({
+    type: 'setCloseOnOutsideClick',
+    enabled: elements.closeOnOutsideClick.checked,
+  })
+  elements.closeOnOutsideClick.checked = response.closeOnOutsideClick !== false
 }
 
 async function saveCurrentPage() {
@@ -178,6 +188,13 @@ async function init() {
 
   elements.collectionId.addEventListener('change', () => {
     applyCollectionId().catch((error) => {
+      elements.result.textContent = error.message
+      elements.result.className = 'status is-error'
+    })
+  })
+
+  elements.closeOnOutsideClick.addEventListener('change', () => {
+    applyCloseOnOutsideClick().catch((error) => {
       elements.result.textContent = error.message
       elements.result.className = 'status is-error'
     })

@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import useStore from './store'
+import { useEffect, useMemo, useState } from 'react'
+import useStore, { filterPapers } from './store'
 import { useKeyboard } from './hooks/useKeyboard'
 import CollectionsSidebar from './components/CollectionsSidebar'
 import Toolbar from './components/Toolbar'
@@ -24,8 +24,10 @@ export default function App() {
     similarView,
     toastMsg,
     loadPapers, loadTags, loadCollections, loadRelationTypes, loadJobs, setSidebarWidth, setListPanelWidth,
-    query, activeCollectionId,
+    query, activeCollectionId, filterMode, filterTagId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
+    setWorkspaceMode, setViewMode, openAdd, openImport, refreshPaperMetadata, openJobs, openGraph, closeGraph, openSettings, openHelp, clearSelection, showToast,
   } = useStore()
+  const [contextMenu, setContextMenu] = useState(null)
 
   const selectedPaper = similarView
     ? (
@@ -42,6 +44,10 @@ export default function App() {
       ?? null
     )
   const selectedPapers = papers.filter((p) => selectedIds.includes(p.id))
+  const filteredPapers = useMemo(
+    () => filterPapers(papers, { filterMode, filterTagId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin }),
+    [papers, filterMode, filterTagId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin]
+  )
 
   useKeyboard()
 
@@ -64,6 +70,60 @@ export default function App() {
     }, 2000)
     return () => window.clearInterval(timer)
   }, [loadJobs])
+
+  useEffect(() => {
+    if (!contextMenu) return undefined
+    const close = () => setContextMenu(null)
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') close()
+    }
+    window.addEventListener('click', close)
+    window.addEventListener('blur', close)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('click', close)
+      window.removeEventListener('blur', close)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [contextMenu])
+
+  const handleContextMenu = (event) => {
+    if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return
+    if (event.target.closest('.app-context-menu')) return
+    event.preventDefault()
+    setContextMenu({ x: event.clientX, y: event.clientY })
+  }
+
+  const runContextAction = (action) => {
+    setContextMenu(null)
+    action()
+  }
+
+  const handleRefreshMetadata = async () => {
+    try {
+      const result = await refreshPaperMetadata()
+      openJobs(result.citation_jobs?.[0]?.id ?? result.embedding_jobs?.[0]?.id ?? null)
+      showToast(`Queued ${result.queued} jobs.`)
+    } catch (error) {
+      showToast(error.message, true)
+    }
+  }
+
+  const handleGraphCurrentView = () => {
+    if (workspaceMode === 'graph') {
+      closeGraph()
+      return
+    }
+    if (!filteredPapers.length) {
+      showToast('No visible papers to graph.', true)
+      return
+    }
+    openGraph({ mode: 'scope', title: 'Current View' })
+  }
 
   const startDrag = (kind, event) => {
     event.preventDefault()
@@ -90,7 +150,11 @@ export default function App() {
   }
 
   return (
-    <div id="app" className={`${viewMode === 'table' ? 'view-table' : ''}${workspaceMode === 'graph' ? ' workspace-graph' : ''}`}>
+    <div
+      id="app"
+      className={`${viewMode === 'table' ? 'view-table' : ''}${workspaceMode === 'graph' ? ' workspace-graph' : ''}`}
+      onContextMenu={handleContextMenu}
+    >
       <CollectionsSidebar width={sidebarWidth} />
       <div className="panel-resizer" onMouseDown={(e) => startDrag('sidebar', e)} />
 
@@ -139,6 +203,30 @@ export default function App() {
       {toastMsg && (
         <div className={`toast${toastMsg.isError ? ' toast-error' : ''}`}>
           {toastMsg.text}
+        </div>
+      )}
+
+      {contextMenu && (
+        <div
+          className="app-context-menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button onClick={() => runContextAction(openAdd)}>Add paper</button>
+          <button onClick={() => runContextAction(openImport)}>Import BibTeX</button>
+          <button onClick={() => runContextAction(handleRefreshMetadata)}>Refresh metadata</button>
+          <div className="context-menu-separator" />
+          <button onClick={() => runContextAction(() => { setWorkspaceMode('papers'); setViewMode('list') })}>List view</button>
+          <button onClick={() => runContextAction(() => { setWorkspaceMode('papers'); setViewMode('table') })}>Table view</button>
+          <button onClick={() => runContextAction(handleGraphCurrentView)}>
+            {workspaceMode === 'graph' ? 'Back to papers' : 'Graph current view'}
+          </button>
+          <div className="context-menu-separator" />
+          <button disabled={selectedIds.length === 0} onClick={() => runContextAction(clearSelection)}>
+            Clear selection
+          </button>
+          <button onClick={() => runContextAction(() => openSettings())}>Settings</button>
+          <button onClick={() => runContextAction(openHelp)}>Help</button>
         </div>
       )}
     </div>

@@ -144,12 +144,24 @@ const useStore = create(
       toggleCol: (colId) =>
         set((s) => {
           if (COLUMN_DEFS.find((c) => c.id === colId)?.alwaysOn) return {}
-          const allIds = COLUMN_DEFS.map((c) => c.id)
           const cur = s.visibleCols
           const newVisible = cur.includes(colId)
             ? cur.filter((c) => c !== colId)
-            : allIds.filter((id) => cur.includes(id) || id === colId)
+            : [...cur, colId]
           return { visibleCols: newVisible }
+        }),
+      reorderVisibleCols: (sourceColId, targetColId) =>
+        set((s) => {
+          if (sourceColId === targetColId) return {}
+          const current = s.visibleCols.filter((id) => COLUMN_DEFS.some((col) => col.id === id))
+          const sourceIndex = current.indexOf(sourceColId)
+          const targetIndex = current.indexOf(targetColId)
+          if (sourceIndex === -1 || targetIndex === -1) return {}
+
+          const next = [...current]
+          const [moved] = next.splice(sourceIndex, 1)
+          next.splice(targetIndex, 0, moved)
+          return { visibleCols: next }
         }),
 
       // ── Selection & filter ────────────────────────────────────────
@@ -718,7 +730,13 @@ const useStore = create(
       },
 
       // ── API: tags ─────────────────────────────────────────────────
-      loadTags: async () => set({ tags: await api.getTags() }),
+      loadTags: async () => {
+        const tags = await api.getTags()
+        set((s) => ({
+          tags,
+          filterTagId: s.filterTagId == null || tags.some((tag) => tag.id === s.filterTagId) ? s.filterTagId : null,
+        }))
+      },
 
       createTag: async (name, color) => {
         const tag = await api.createTag(name, color)
@@ -744,7 +762,15 @@ const useStore = create(
       },
 
       // ── API: collections ──────────────────────────────────────────
-      loadCollections: async () => set({ collections: await api.getCollections() }),
+      loadCollections: async () => {
+        const collections = await api.getCollections()
+        set((s) => ({
+          collections,
+          activeCollectionId: s.activeCollectionId == null || collections.some((collection) => collection.id === s.activeCollectionId)
+            ? s.activeCollectionId
+            : null,
+        }))
+      },
 
       // ── API: relation types / relations ───────────────────────────
       loadRelationTypes: async () => set({ relationTypes: await api.getRelationTypes() }),
@@ -833,6 +859,15 @@ const useStore = create(
         columnWidths: s.columnWidths,
         sortCol: s.sortCol,
         sortDir: s.sortDir,
+        activeCollectionId: s.activeCollectionId,
+        filterMode: s.filterMode,
+        filterTagId: s.filterTagId,
+        query: s.query,
+        filterYearMin: s.filterYearMin,
+        filterYearMax: s.filterYearMax,
+        filterCitationMin: s.filterCitationMin,
+        filterCitationMax: s.filterCitationMax,
+        filterSimilarityMin: s.filterSimilarityMin,
         sidebarWidth: s.sidebarWidth,
         listPanelWidth: s.listPanelWidth,
         savedFilters: s.savedFilters,

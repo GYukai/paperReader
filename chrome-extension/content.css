@@ -11,6 +11,7 @@
 }
 
 .prc-card {
+  position: relative;
   width: 288px;
   border: 1px solid rgba(15, 23, 42, 0.16);
   border-radius: 16px;
@@ -18,6 +19,24 @@
   box-shadow: 0 18px 50px rgba(15, 23, 42, 0.18);
   backdrop-filter: blur(12px);
   color: #172033;
+}
+
+.prc-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  color: #334155;
+  cursor: pointer;
+  font: 18px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.prc-close:hover {
+  background: rgba(15, 23, 42, 0.14);
 }
 
 .prc-body {
@@ -35,6 +54,7 @@
 
 .prc-title {
   margin: 0;
+  padding-right: 32px;
   font-size: 16px;
   font-weight: 700;
 }
