@@ -1,6 +1,7 @@
 import { useMemo, useEffect, useRef, useState } from 'react'
 import useStore, { filterPapers } from '../store'
 import { COLUMN_DEFS } from '../constants'
+import { noteDocFromPaper, noteDocPreviewText } from '../utils/noteBlocks'
 import { getPaperIdentifierText, getPaperMetaLine } from '../utils/papers'
 
 function formatSimilarity(value) {
@@ -32,10 +33,10 @@ function SelectBox({ checked, onChange, title }) {
 }
 
 function ListItem({ paper }) {
-  const { selectedId, selectedIds, selectPaper, papers, filterMode, filterTagId, activeCollectionId, openNotesModal } = useStore()
+  const { selectedId, selectedIds, selectPaper, papers, filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, openNotesModal } = useStore()
   const isSelected = selectedIds.includes(paper.id)
   const ref = useRef(null)
-  const orderedIds = filterPapers(papers, { filterMode, filterTagId, activeCollectionId }).map((p) => p.id)
+  const orderedIds = filterPapers(papers, { filterMode, filterTagId, filterSurveyTopicId, activeCollectionId }).map((p) => p.id)
 
   useEffect(() => {
     if (paper.id === selectedId) ref.current?.scrollIntoView({ block: 'nearest' })
@@ -79,7 +80,22 @@ function ListItem({ paper }) {
             {rt.name}
           </span>
         ))}
+        {paper.survey_topics?.map((topic) => (
+          <span key={topic.id} className="tag-chip survey-topic-chip" style={{ background: topic.color + '22', color: topic.color, borderColor: topic.color + '66' }}>
+            {topic.name}
+          </span>
+        ))}
       </div>
+      {paper.topic_matches?.length > 0 && (
+        <div className="paper-topic-matches">
+          {paper.topic_matches.slice(0, 2).map((match) => (
+            <div key={match.id} className="paper-topic-match">
+              <span className="topic-match-dot" style={{ background: match.topic?.color || 'var(--accent)' }} />
+              <span>{match.excerpt || 'Tagged note block'}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -373,11 +389,15 @@ function CellContent({ col, paper, rowIndex }) {
       return paper.tags.length
         ? paper.tags.map((t) => <span key={t.id} className="tag-chip" style={{ background: t.color + '33', color: t.color }}>{t.name}</span>)
         : <span>—</span>
+    case 'survey_topics':
+      return paper.survey_topics?.length
+        ? paper.survey_topics.map((topic) => <span key={topic.id} className="tag-chip survey-topic-chip" style={{ background: topic.color + '22', color: topic.color, borderColor: topic.color + '66' }}>{topic.name}</span>)
+        : <span>—</span>
     case 'arxiv_id':
       return <span>{getPaperIdentifierText(paper) || '—'}</span>
     case 'notes': {
-      const preview = paper.notes ? paper.notes.slice(0, 60) + (paper.notes.length > 60 ? '…' : '') : '—'
-      return <span title={paper.notes || ''}>{preview}</span>
+      const preview = noteDocPreviewText(noteDocFromPaper(paper), 60)
+      return <span title={paper.notes || ''}>{preview || '—'}</span>
     }
     default: return null
   }
@@ -385,13 +405,13 @@ function CellContent({ col, paper, rowIndex }) {
 
 export default function PaperList() {
   const {
-    papers, filterMode, filterTagId, activeCollectionId, viewMode, similarView, closeSimilarView,
+    papers, filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, viewMode, similarView, closeSimilarView,
     filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
   } = useStore()
 
   const filtered = useMemo(
-    () => filterPapers(papers, { filterMode, filterTagId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin }),
-    [papers, filterMode, filterTagId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin]
+    () => filterPapers(papers, { filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin }),
+    [papers, filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin]
   )
 
   if (similarView) {

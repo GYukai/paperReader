@@ -143,6 +143,11 @@ async function init() {
   let syncTimer = null
   let dismissTimer = null
   let closeOnOutsideClick = true
+  let suspendOutsideCloseUntil = 0
+
+  const suspendOutsideClose = (durationMs = 600) => {
+    suspendOutsideCloseUntil = Math.max(suspendOutsideCloseUntil, Date.now() + durationMs)
+  }
 
   const stop = () => {
     if (syncTimer != null) {
@@ -184,6 +189,7 @@ async function init() {
 
   const handlePointerDown = (event) => {
     if (!closeOnOutsideClick) return
+    if (Date.now() < suspendOutsideCloseUntil) return
     if (event.target && ui.root.contains(event.target)) return
     ui.root.remove()
     stop()
@@ -199,10 +205,27 @@ async function init() {
   }
 
   ui.collection.addEventListener('change', () => {
+    suspendOutsideClose()
     const collectionId = normalizeCollectionId(ui.collection.value)
     runtimeMessage({ type: 'setCollectionId', collectionId }).catch((error) => {
       scheduleDismissIfDone(renderState(ui, { phase: 'error', message: error.message }, arxivId))
     })
+  })
+
+  ui.collection.addEventListener('pointerdown', () => {
+    suspendOutsideClose()
+  })
+
+  ui.collection.addEventListener('click', () => {
+    suspendOutsideClose()
+  })
+
+  ui.collection.addEventListener('focus', () => {
+    suspendOutsideClose(1500)
+  })
+
+  ui.collection.addEventListener('blur', () => {
+    window.setTimeout(() => suspendOutsideClose(), 0)
   })
 
   ui.openApp.addEventListener('click', () => {

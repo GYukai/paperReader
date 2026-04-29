@@ -201,7 +201,7 @@ export default function GraphPanel({ graphView }) {
   const {
     papers, relationTypes, collections, activeCollectionId,
     closeGraph, selectPaper,
-    filterMode, filterTagId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
+    filterMode, filterTagId, filterSurveyTopicId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
     setFilterSimilarityMin,
     graphXAxis: defaultGraphXAxis, setGraphXAxis: setDefaultGraphXAxis,
     graphYAxis: defaultGraphYAxis, setGraphYAxis: setDefaultGraphYAxis,
@@ -218,12 +218,14 @@ export default function GraphPanel({ graphView }) {
     () => filterPapers(papers, {
       filterMode,
       filterTagId,
+      filterSurveyTopicId,
+      activeCollectionId: collectionId,
       filterYearMin,
       filterYearMax,
       filterCitationMin,
       filterCitationMax,
     }),
-    [papers, filterMode, filterTagId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax]
+    [papers, filterMode, filterTagId, filterSurveyTopicId, collectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax]
   )
 
   const currentCollection = collections.find((item) => item.id === collectionId) ?? null

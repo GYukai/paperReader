@@ -1,11 +1,13 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
 import useStore, { filterPapers } from '../store'
 import { COLUMN_DEFS } from '../constants'
+import { pickDistinctColor } from '../utils/color'
 
 export default function Toolbar() {
   const {
     query, setQuery, filterMode, setFilterMode,
     filterTagId, setFilterTagId, tags,
+    filterSurveyTopicId, setFilterSurveyTopicId, surveyTopics, activeCollectionId, createSurveyTopic, deleteSurveyTopic,
     workspaceMode, setWorkspaceMode, viewMode, setViewMode, visibleCols, toggleCol,
     closeGraph,
     openImport, openGraph, openCluster, openJobs, clearSelection, selectAllPapers,
@@ -28,8 +30,8 @@ export default function Toolbar() {
   }, [])
 
   const filtered = useMemo(
-    () => filterPapers(papers, { filterMode, filterTagId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin }),
-    [papers, filterMode, filterTagId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin]
+    () => filterPapers(papers, { filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin }),
+    [papers, filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin]
   )
 
   // Year bounds from current data for placeholder hints
@@ -65,6 +67,36 @@ export default function Toolbar() {
     if (!name?.trim()) return
     saveCurrentFilter(name.trim())
     showToast('Saved smart filter.')
+  }
+
+  const handleCreateSurveyTopic = async () => {
+    if (activeCollectionId == null) {
+      showToast('Select a collection before creating survey topics.', true)
+      return
+    }
+    const name = window.prompt('Survey topic name?')
+    if (!name?.trim()) return
+    try {
+      const topic = await createSurveyTopic({
+        name: name.trim(),
+        color: pickDistinctColor(surveyTopics.map((topic) => topic.color)),
+      })
+      setFilterSurveyTopicId(topic.id)
+      showToast(`Created survey topic "${topic.name}".`)
+    } catch (error) {
+      showToast(error.message, true)
+    }
+  }
+
+  const handleDeleteSurveyTopic = async (topic, event) => {
+    event.stopPropagation()
+    if (!window.confirm(`Delete survey topic "${topic.name}"? Its note annotations will be removed.`)) return
+    try {
+      await deleteSurveyTopic(topic.id)
+      showToast(`Survey topic "${topic.name}" deleted.`)
+    } catch (error) {
+      showToast(error.message, true)
+    }
   }
 
   const parseNum = (v) => { const n = parseInt(v, 10); return isNaN(n) ? null : n }
@@ -169,6 +201,25 @@ export default function Toolbar() {
               {t.name}
             </button>
           ))}
+        </div>
+      )}
+
+      {activeCollectionId != null && (
+        <div id="survey-topic-filter-bar">
+          <span className="survey-topic-label">Survey Topics</span>
+          {surveyTopics.map((topic) => (
+            <button
+              key={topic.id}
+              className={`survey-topic-filter${filterSurveyTopicId === topic.id ? ' active' : ''}`}
+              style={filterSurveyTopicId === topic.id ? { background: topic.color, borderColor: topic.color } : { borderColor: topic.color + '88', color: topic.color }}
+              onClick={() => setFilterSurveyTopicId(filterSurveyTopicId === topic.id ? null : topic.id)}
+              title={topic.description || topic.name}
+            >
+              <span>{topic.name}</span>
+              <span className="survey-topic-delete" onClick={(event) => handleDeleteSurveyTopic(topic, event)}>×</span>
+            </button>
+          ))}
+          <button className="survey-topic-create" onClick={handleCreateSurveyTopic}>+ Topic</button>
         </div>
       )}
 

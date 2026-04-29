@@ -15,7 +15,18 @@ function dedupedRequest(key, fn) {
 }
 
 function replacePaper(items, updated) {
-  return items.map((paper) => (paper.id === updated.id ? updated : paper))
+  return items.map((paper) => (
+    paper.id === updated.id
+      ? {
+        ...paper,
+        ...updated,
+        survey_topics: updated.survey_topics ?? paper.survey_topics ?? [],
+        survey_topic_ids: updated.survey_topic_ids ?? paper.survey_topic_ids ?? [],
+        note_annotations: updated.note_annotations ?? paper.note_annotations ?? [],
+        topic_matches: updated.topic_matches ?? paper.topic_matches ?? [],
+      }
+      : paper
+  ))
 }
 
 function jobAffectsPapers(job) {
@@ -33,13 +44,14 @@ function normalizeCollectionId(value) {
 
 // Helper: filter papers based on current filter state
 export function filterPapers(papers, {
-  filterMode, filterTagId, activeCollectionId,
+  filterMode, filterTagId, filterSurveyTopicId, activeCollectionId,
   filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
 } = {}) {
   return papers.filter((p) => {
     if (filterMode === 'read' && !p.read) return false
     if (filterMode === 'unread' && p.read) return false
     if (filterTagId != null && !p.tags.some((t) => t.id === filterTagId)) return false
+    if (filterSurveyTopicId != null && !(p.survey_topic_ids?.includes(filterSurveyTopicId) || p.topic_matches?.some((match) => match.topic?.id === filterSurveyTopicId))) return false
     if (activeCollectionId != null && !p.collections?.some((c) => c.id === activeCollectionId)) return false
     if (filterYearMin != null || filterYearMax != null) {
       const year = p.published_date ? parseInt(p.published_date.slice(0, 4), 10) : null
@@ -83,6 +95,7 @@ const useStore = create(
       papers: [],
       tags: [],
       collections: [],
+      surveyTopics: [],
       relationTypes: [],
       selectedId: null,
       selectedIds: [],
@@ -90,6 +103,7 @@ const useStore = create(
       activeCollectionId: null,
       filterMode: 'all',
       filterTagId: null,
+      filterSurveyTopicId: null,
       query: '',
       filterYearMin: null,
       filterYearMax: null,
@@ -118,6 +132,7 @@ const useStore = create(
       settingsOpen: false,
       settingsSection: 'shortcuts',
       notesModalPaperId: null,
+      hasHydrated: false,
 
       // ── Toast ─────────────────────────────────────────────────────
       toastMsg: null,
@@ -127,6 +142,7 @@ const useStore = create(
 
       // ── View actions ──────────────────────────────────────────────
       setWorkspaceMode: (workspaceMode) => set({ workspaceMode }),
+      setHasHydrated: (hasHydrated) => set({ hasHydrated }),
       setViewMode: (viewMode) =>
         set((s) => ({
           viewMode,
@@ -197,7 +213,7 @@ const useStore = create(
           return { selectedId: id, selectedIds: [id], selectionAnchorId: id, editingNotes: false }
         }),
       clearSelection: () => set({ selectedId: null, selectedIds: [], selectionAnchorId: null, editingNotes: false }),
-      setActiveCollection: (id) => set({ activeCollectionId: id, selectedId: null, selectedIds: [], selectionAnchorId: null }),
+      setActiveCollection: (id) => set({ activeCollectionId: id, filterSurveyTopicId: null, selectedId: null, selectedIds: [], selectionAnchorId: null }),
       setGraphXAxis: (graphXAxis) => set({ graphXAxis }),
       setGraphYAxis: (graphYAxis) => set({ graphYAxis }),
       rememberGraphViewState: (graphKey, nextState) =>
@@ -228,6 +244,7 @@ const useStore = create(
         })),
       setFilterMode: (filterMode) => set({ filterMode }),
       setFilterTagId: (filterTagId) => set({ filterTagId }),
+      setFilterSurveyTopicId: (filterSurveyTopicId) => set({ filterSurveyTopicId, selectedId: null, selectedIds: [], selectionAnchorId: null }),
       setQuery: (query) => set({ query }),
       setFilterYear: (min, max) => set({ filterYearMin: min, filterYearMax: max }),
       setFilterCitationMin: (v) => set({ filterCitationMin: v }),
@@ -241,6 +258,7 @@ const useStore = create(
             query: s.query,
             filterMode: s.filterMode,
             filterTagId: s.filterTagId,
+            filterSurveyTopicId: s.filterSurveyTopicId,
             activeCollectionId: s.activeCollectionId,
             filterYearMin: s.filterYearMin,
             filterYearMax: s.filterYearMax,
@@ -257,6 +275,7 @@ const useStore = create(
             query: filter.query,
             filterMode: filter.filterMode,
             filterTagId: filter.filterTagId,
+            filterSurveyTopicId: filter.filterSurveyTopicId ?? null,
             activeCollectionId: filter.activeCollectionId,
             filterYearMin: filter.filterYearMin ?? null,
             filterYearMax: filter.filterYearMax ?? null,
@@ -552,8 +571,9 @@ const useStore = create(
       // ── API: papers ───────────────────────────────────────────────
       loadPapers: async () => {
         if (get().similarView) return  // Don't reload while in similar view
-        const { query, activeCollectionId } = get()
-        const res = await api.getPapers(query, activeCollectionId)
+        const { query, activeCollectionId, filterSurveyTopicId } = get()
+        const topicId = activeCollectionId != null ? filterSurveyTopicId : null
+        const res = await api.getPapers(query, activeCollectionId, topicId)
         const papers = res.papers
         set((s) => {
           const nextSelectedIds = s.selectedIds.filter((id) => papers.some((p) => p.id === id))
@@ -769,7 +789,26 @@ const useStore = create(
           activeCollectionId: s.activeCollectionId == null || collections.some((collection) => collection.id === s.activeCollectionId)
             ? s.activeCollectionId
             : null,
+          filterSurveyTopicId: s.activeCollectionId == null || collections.some((collection) => collection.id === s.activeCollectionId)
+            ? s.filterSurveyTopicId
+            : null,
         }))
+      },
+
+      loadSurveyTopics: async (collectionId = null) => {
+        const targetId = normalizeCollectionId(collectionId ?? get().activeCollectionId)
+        if (targetId == null) {
+          set({ surveyTopics: [], filterSurveyTopicId: null })
+          return []
+        }
+        const topics = await api.getCollectionTopics(targetId)
+        set((s) => ({
+          surveyTopics: topics,
+          filterSurveyTopicId: s.filterSurveyTopicId == null || topics.some((topic) => topic.id === s.filterSurveyTopicId)
+            ? s.filterSurveyTopicId
+            : null,
+        }))
+        return topics
       },
 
       // ── API: relation types / relations ───────────────────────────
@@ -846,11 +885,115 @@ const useStore = create(
         set((s) => ({
           collections: s.collections.filter((c) => c.id !== id),
           activeCollectionId: s.activeCollectionId === id ? null : s.activeCollectionId,
+          surveyTopics: s.activeCollectionId === id ? [] : s.surveyTopics,
+          filterSurveyTopicId: s.activeCollectionId === id ? null : s.filterSurveyTopicId,
         }))
       },
+
+      createSurveyTopic: async (data) => {
+        const collectionId = normalizeCollectionId(data.collectionId ?? get().activeCollectionId)
+        if (collectionId == null) throw new Error('Select a collection before creating survey topics')
+        const topic = await api.createCollectionTopic(collectionId, {
+          name: data.name,
+          color: data.color,
+          description: data.description ?? '',
+          parent_id: data.parent_id ?? null,
+          sort_order: data.sort_order ?? null,
+        })
+        set((s) => ({
+          surveyTopics: [...s.surveyTopics.filter((item) => item.id !== topic.id), topic]
+            .sort((a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name)),
+        }))
+        return topic
+      },
+
+      updateSurveyTopic: async (topicId, data) => {
+        const collectionId = normalizeCollectionId(data.collectionId ?? get().activeCollectionId)
+        if (collectionId == null) throw new Error('Select a collection before updating survey topics')
+        const topic = await api.updateCollectionTopic(collectionId, topicId, data)
+        set((s) => ({
+          surveyTopics: s.surveyTopics.map((item) => (item.id === topic.id ? topic : item))
+            .sort((a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name)),
+        }))
+        return topic
+      },
+
+      deleteSurveyTopic: async (topicId) => {
+        const collectionId = normalizeCollectionId(get().activeCollectionId)
+        if (collectionId == null) throw new Error('Select a collection before deleting survey topics')
+        await api.deleteCollectionTopic(collectionId, topicId)
+        set((s) => ({
+          surveyTopics: s.surveyTopics.filter((item) => item.id !== topicId),
+          filterSurveyTopicId: s.filterSurveyTopicId === topicId ? null : s.filterSurveyTopicId,
+          papers: s.papers.map((paper) => ({
+            ...paper,
+            survey_topics: paper.survey_topics?.filter((topic) => topic.id !== topicId) ?? [],
+            survey_topic_ids: paper.survey_topic_ids?.filter((id) => id !== topicId) ?? [],
+            topic_matches: paper.topic_matches?.filter((match) => match.topic?.id !== topicId) ?? [],
+          })),
+        }))
+      },
+
+      replaceNoteTopicAnnotations: async (paperId, collectionId, annotations) => {
+        const updatedAnnotations = await api.replaceNoteTopicAnnotations(paperId, collectionId, annotations)
+        const topicsById = Object.fromEntries(
+          updatedAnnotations
+            .filter((annotation) => annotation.topic)
+            .map((annotation) => [annotation.topic.id, annotation.topic])
+        )
+        const surveyTopics = Object.values(topicsById)
+        const filterTopicId = get().filterSurveyTopicId
+        const topicMatches = filterTopicId == null
+          ? []
+          : updatedAnnotations
+            .filter((annotation) => annotation.topic_id === filterTopicId)
+            .map((annotation) => ({
+              id: annotation.id,
+              block_id: annotation.block_id,
+              excerpt: annotation.excerpt,
+              topic: annotation.topic,
+            }))
+        set((s) => ({
+          papers: s.papers.map((paper) => (
+            paper.id === paperId
+              ? {
+                ...paper,
+                survey_topics: surveyTopics,
+                survey_topic_ids: surveyTopics.map((topic) => topic.id),
+                note_annotations: updatedAnnotations,
+                topic_matches: topicMatches,
+              }
+              : paper
+          )),
+          similarView: s.similarView
+            ? {
+              ...s.similarView,
+              originalPapers: s.similarView.originalPapers.map((paper) => (
+                paper.id === paperId
+                  ? {
+                    ...paper,
+                    survey_topics: surveyTopics,
+                    survey_topic_ids: surveyTopics.map((topic) => topic.id),
+                    note_annotations: updatedAnnotations,
+                    topic_matches: topicMatches,
+                  }
+                  : paper
+              )),
+            }
+            : null,
+        }))
+        return updatedAnnotations
+      },
+
+      loadNoteTopicAnnotations: async (paperId, collectionId) => (
+        api.getNoteTopicAnnotations(paperId, collectionId)
+      ),
     }),
     {
       name: 'pr_view',
+      onRehydrateStorage: () => (state) => {
+        state?.setHasHydrated(true)
+      },
       partialize: (s) => ({
         workspaceMode: s.workspaceMode,
         viewMode: s.viewMode,
@@ -862,6 +1005,7 @@ const useStore = create(
         activeCollectionId: s.activeCollectionId,
         filterMode: s.filterMode,
         filterTagId: s.filterTagId,
+        filterSurveyTopicId: s.filterSurveyTopicId,
         query: s.query,
         filterYearMin: s.filterYearMin,
         filterYearMax: s.filterYearMax,

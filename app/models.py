@@ -52,6 +52,7 @@ class Paper(Base):
     added_date = Column(DateTime, default=datetime.utcnow)
     read = Column(Boolean, default=False)
     notes = Column(Text, default="")
+    note_doc = Column(Text, default="")
 
     tags = relationship("Tag", secondary=paper_tags, back_populates="papers", lazy="selectin")
     collections = relationship("Collection", secondary=paper_collections, back_populates="papers", lazy="selectin")
@@ -79,6 +80,47 @@ class Tag(Base):
     color = Column(String, default="#6366f1")
 
     papers = relationship("Paper", secondary=paper_tags, back_populates="tags", lazy="select")
+
+
+class CollectionTopic(Base):
+    __tablename__ = "collection_topics"
+    __table_args__ = (
+        UniqueConstraint("collection_id", "name", name="ux_collection_topics_collection_id_name"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String, nullable=False)
+    color = Column(String, default="#2f6c4f")
+    description = Column(Text, default="")
+    parent_id = Column(Integer, ForeignKey("collection_topics.id", ondelete="SET NULL"), nullable=True)
+    sort_order = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    collection = relationship("Collection", lazy="joined")
+    children = relationship("CollectionTopic", backref=backref("parent", remote_side=[id]), lazy="select")
+    annotations = relationship("NoteTopicAnnotation", back_populates="topic", cascade="all, delete-orphan", lazy="select")
+
+
+class NoteTopicAnnotation(Base):
+    __tablename__ = "note_topic_annotations"
+    __table_args__ = (
+        UniqueConstraint("paper_id", "collection_id", "topic_id", "block_id", name="ux_note_topic_annotations_scope"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    paper_id = Column(Integer, ForeignKey("papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    collection_id = Column(Integer, ForeignKey("collections.id", ondelete="CASCADE"), nullable=False, index=True)
+    topic_id = Column(Integer, ForeignKey("collection_topics.id", ondelete="CASCADE"), nullable=False, index=True)
+    block_id = Column(String, nullable=False, index=True)
+    excerpt = Column(Text, default="")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    paper = relationship("Paper", lazy="joined")
+    collection = relationship("Collection", lazy="joined")
+    topic = relationship("CollectionTopic", back_populates="annotations", lazy="joined")
 
 
 class RelationType(Base):

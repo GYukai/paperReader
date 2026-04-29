@@ -20,9 +20,10 @@ async function request(method, path, body) {
   }
 }
 
-export const getPapers = (q = '', collectionId = null) => {
+export const getPapers = (q = '', collectionId = null, topicId = null) => {
   const params = new URLSearchParams({ q })
   if (collectionId !== null) params.set('collection_id', collectionId)
+  if (topicId !== null) params.set('topic_id', topicId)
   return request('GET', `/api/papers?${params}`)
 }
 export const addPaper = ({ url = '', doi = '', collectionId = null } = {}) =>
@@ -50,6 +51,13 @@ export const deletePaperRelation = (paperId, relationId) => request('DELETE', `/
 export const refreshPaperMetadata = (paperIds = null) =>
   request('POST', '/api/papers/refresh-metadata', paperIds ? { paper_ids: Array.isArray(paperIds) ? paperIds : [paperIds] } : undefined)
 
+export const exportBiblatex = ({ paperIds = null, collectionId = null } = {}) => {
+  const body = {}
+  if (paperIds !== null) body.paper_ids = Array.isArray(paperIds) ? paperIds : [paperIds]
+  if (collectionId !== null) body.collection_id = collectionId
+  return request('POST', '/api/exports/biblatex', body)
+}
+
 export const getTags = () => request('GET', '/api/tags')
 export const createTag = (name, color) => request('POST', '/api/tags', { name, color })
 export const updateTag = (id, data) => request('PATCH', `/api/tags/${id}`, data)
@@ -60,6 +68,10 @@ export const createCollection = (name, color, parent_id = null) =>
   request('POST', '/api/collections', { name, color, parent_id })
 export const updateCollection = (id, data) => request('PATCH', `/api/collections/${id}`, data)
 export const deleteCollection = (id) => request('DELETE', `/api/collections/${id}`)
+export const getCollectionTopics = (collectionId) => request('GET', `/api/collections/${collectionId}/topics`)
+export const createCollectionTopic = (collectionId, data) => request('POST', `/api/collections/${collectionId}/topics`, data)
+export const updateCollectionTopic = (collectionId, topicId, data) => request('PATCH', `/api/collections/${collectionId}/topics/${topicId}`, data)
+export const deleteCollectionTopic = (collectionId, topicId) => request('DELETE', `/api/collections/${collectionId}/topics/${topicId}`)
 export const getRelationTypes = () => request('GET', '/api/relation-types')
 export const createRelationType = (name, color = null) => request('POST', '/api/relation-types', { name, color })
 export const updateRelationType = (id, data) => request('PATCH', `/api/relation-types/${id}`, data)
@@ -69,6 +81,11 @@ export const addToCollection = (paperId, colId) =>
   request('POST', `/api/papers/${paperId}/collections/${colId}`)
 export const removeFromCollection = (paperId, colId) =>
   request('DELETE', `/api/papers/${paperId}/collections/${colId}`)
+
+export const getNoteTopicAnnotations = (paperId, collectionId) =>
+  request('GET', `/api/papers/${paperId}/note-topic-annotations?collection_id=${collectionId}`)
+export const replaceNoteTopicAnnotations = (paperId, collectionId, annotations) =>
+  request('PUT', `/api/papers/${paperId}/note-topic-annotations`, { collection_id: collectionId, annotations })
 
 export async function importBib(file, collectionId = null) {
   const formData = new FormData()

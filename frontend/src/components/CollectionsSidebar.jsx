@@ -1,15 +1,73 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import * as api from '../api'
 import useStore from '../store'
+import { formatCollectionExport, getCollectionExportFilename, getCollectionExportMeta } from '../utils/collectionExport'
+import { downloadText } from '../utils/download'
 
 function CollectionNode({ col, depth }) {
   const { collections, activeCollectionId, setActiveCollection, updateCollection, deleteCollection, showToast } =
     useStore()
   const children = collections.filter((c) => c.parent_id === col.id)
   const isActive = activeCollectionId === col.id
+  const itemRef = useRef(null)
   const [expanded, setExpanded] = useState(true)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [menuPosition, setMenuPosition] = useState(null)
   const [renaming, setRenaming] = useState(false)
   const [renameVal, setRenameVal] = useState(col.name)
+
+  useEffect(() => {
+    if (!menuOpen) return undefined
+
+    const closeMenu = (event) => {
+      if (event.target instanceof Node && itemRef.current?.contains(event.target)) return
+      setMenuOpen(false)
+    }
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setMenuOpen(false)
+    }
+
+    document.addEventListener('pointerdown', closeMenu, true)
+    document.addEventListener('contextmenu', closeMenu, true)
+    window.addEventListener('resize', closeMenu)
+    window.addEventListener('scroll', closeMenu, true)
+    window.addEventListener('keydown', closeOnEscape)
+
+    return () => {
+      document.removeEventListener('pointerdown', closeMenu, true)
+      document.removeEventListener('contextmenu', closeMenu, true)
+      window.removeEventListener('resize', closeMenu)
+      window.removeEventListener('scroll', closeMenu, true)
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [menuOpen])
+
+  const clampMenuPosition = (x, y) => ({
+    x: Math.max(8, Math.min(x, window.innerWidth - 172)),
+    y: Math.max(8, Math.min(y, window.innerHeight - 188)),
+  })
+
+  const openMenuAt = (x, y) => {
+    setMenuPosition(clampMenuPosition(x, y))
+    setMenuOpen(true)
+  }
+
+  const handleContextMenu = (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    openMenuAt(event.clientX, event.clientY)
+  }
+
+  const handleMenuButtonClick = (event) => {
+    event.stopPropagation()
+    if (menuOpen) {
+      setMenuOpen(false)
+      return
+    }
+
+    const rect = event.currentTarget.getBoundingClientRect()
+    openMenuAt(rect.right - 140, rect.bottom + 4)
+  }
 
   const saveRename = async () => {
     setRenaming(false)
@@ -18,12 +76,44 @@ function CollectionNode({ col, depth }) {
     }
   }
 
+  const handleExport = async (format) => {
+    setMenuOpen(false)
+    try {
+      const meta = getCollectionExportMeta(format)
+      if (format === 'biblatex') {
+        const result = await api.exportBiblatex({ collectionId: col.id })
+        if (!result.count) {
+          showToast(`Collection "${col.name}" has no papers to export.`, true)
+          return
+        }
+        downloadText(result.filename || getCollectionExportFilename(col, format), result.content || '', result.mime_type || meta.mimeType)
+        showToast(`Exported ${result.count} papers as ${meta.label}.`)
+        return
+      }
+
+      const response = await api.getPapers('', col.id)
+      const papers = response.papers ?? []
+      if (papers.length === 0) {
+        showToast(`Collection "${col.name}" has no papers to export.`, true)
+        return
+      }
+
+      const text = formatCollectionExport(papers, format)
+      downloadText(getCollectionExportFilename(col, format), text, meta.mimeType)
+      showToast(`Exported ${papers.length} papers as ${meta.label}.`)
+    } catch (error) {
+      showToast(error?.message || 'Failed to export collection.', true)
+    }
+  }
+
   return (
     <div>
       <div
+        ref={itemRef}
         className={`collection-item${isActive ? ' active' : ''}`}
         style={{ paddingLeft: depth * 12 + 10 }}
         onClick={() => setActiveCollection(isActive ? null : col.id)}
+        onContextMenu={handleContextMenu}
       >
         {children.length > 0 && (
           <span
@@ -49,11 +139,18 @@ function CollectionNode({ col, depth }) {
         )}
         <button
           className="col-menu-btn"
-          onClick={(e) => { e.stopPropagation(); setMenuOpen((v) => !v) }}
+          onClick={handleMenuButtonClick}
           title="Options"
         >⋯</button>
         {menuOpen && (
-          <div className="col-menu" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="col-menu"
+            style={menuPosition ? { position: 'fixed', left: menuPosition.x, top: menuPosition.y, right: 'auto' } : undefined}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="col-menu-item" onClick={() => handleExport('plain')}>Export plain</div>
+            <div className="col-menu-item" onClick={() => handleExport('biblatex')}>Export BibLaTeX</div>
+            <div className="col-menu-separator" />
             <div className="col-menu-item" onClick={() => { setRenaming(true); setMenuOpen(false) }}>Rename</div>
             <div
               className="col-menu-item danger"

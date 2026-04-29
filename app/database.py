@@ -49,6 +49,8 @@ def ensure_schema():
             conn.execute(text("ALTER TABLE papers ADD COLUMN source_type TEXT DEFAULT 'arxiv'"))
         conn.execute(text("UPDATE papers SET source_type = 'arxiv' WHERE source_type IS NULL OR source_type = ''"))
         conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_papers_doi ON papers (doi)"))
+        if "note_doc" not in paper_columns:
+            conn.execute(text("ALTER TABLE papers ADD COLUMN note_doc TEXT DEFAULT ''"))
 
         relation_columns = {row[1] for row in conn.execute(text("PRAGMA table_info(paper_relations)"))}
         if "description" not in relation_columns:
@@ -110,6 +112,58 @@ def ensure_schema():
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_background_jobs_status_available_at ON background_jobs (status, available_at)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_background_jobs_dedupe_key ON background_jobs (dedupe_key)"))
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_background_jobs_updated_at ON background_jobs (updated_at)"))
+
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS collection_topics (
+                id INTEGER PRIMARY KEY,
+                collection_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                color TEXT DEFAULT '#2f6c4f',
+                description TEXT DEFAULT '',
+                parent_id INTEGER,
+                sort_order INTEGER DEFAULT 0,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                FOREIGN KEY(collection_id) REFERENCES collections(id) ON DELETE CASCADE,
+                FOREIGN KEY(parent_id) REFERENCES collection_topics(id) ON DELETE SET NULL
+            )
+        """))
+        conn.execute(text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_collection_topics_collection_id_name
+            ON collection_topics (collection_id, name)
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS ix_collection_topics_collection_id_sort_order
+            ON collection_topics (collection_id, sort_order, name)
+        """))
+
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS note_topic_annotations (
+                id INTEGER PRIMARY KEY,
+                paper_id INTEGER NOT NULL,
+                collection_id INTEGER NOT NULL,
+                topic_id INTEGER NOT NULL,
+                block_id TEXT NOT NULL,
+                excerpt TEXT DEFAULT '',
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                FOREIGN KEY(paper_id) REFERENCES papers(id) ON DELETE CASCADE,
+                FOREIGN KEY(collection_id) REFERENCES collections(id) ON DELETE CASCADE,
+                FOREIGN KEY(topic_id) REFERENCES collection_topics(id) ON DELETE CASCADE
+            )
+        """))
+        conn.execute(text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_note_topic_annotations_scope
+            ON note_topic_annotations (paper_id, collection_id, topic_id, block_id)
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS ix_note_topic_annotations_collection_topic
+            ON note_topic_annotations (collection_id, topic_id, paper_id)
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS ix_note_topic_annotations_paper_collection
+            ON note_topic_annotations (paper_id, collection_id)
+        """))
 
         _dedupe_and_index_association_table(conn, "paper_tags", "paper_id", "tag_id", "ux_paper_tags_paper_id_tag_id")
         _dedupe_and_index_association_table(conn, "paper_collections", "paper_id", "collection_id", "ux_paper_collections_paper_id_collection_id")

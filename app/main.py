@@ -1,6 +1,8 @@
 from __future__ import annotations
 import asyncio
+import hashlib
 import json
+import re
 from datetime import datetime, timedelta
 from fastapi import FastAPI, Depends, HTTPException, Query, UploadFile, File, Form
 from fastapi.staticfiles import StaticFiles
@@ -8,11 +10,22 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, Any
 import os
 
 from .database import engine, get_db, Base, ensure_schema, SessionLocal
-from .models import Paper, Tag, Collection, RelationType, PaperRelation, SemanticCacheEntry, GraphNodePosition, BackgroundJob
+from .models import (
+    Paper,
+    Tag,
+    Collection,
+    CollectionTopic,
+    NoteTopicAnnotation,
+    RelationType,
+    PaperRelation,
+    SemanticCacheEntry,
+    GraphNodePosition,
+    BackgroundJob,
+)
 from .arxiv_client import (
     extract_arxiv_id,
     extract_doi,
@@ -22,6 +35,7 @@ from .arxiv_client import (
     fetch_paper_by_doi,
 )
 from .bibtex_parser import parse_bib
+from .bibtex_export import biblatex_filename, format_bibtex_export
 from .embeddings import (
     cosine_similarity,
     deserialize_embedding,
@@ -60,6 +74,169 @@ def parse_json_field(raw: str | None, fallback):
         return json.loads(raw)
     except json.JSONDecodeError:
         return fallback
+
+
+NOTE_DOC_VERSION = 1
+NOTE_BLOCK_TYPES = {"paragraph", "heading", "list", "numbered_list", "quote", "equation", "code"}
+LIST_BLOCK_TYPES = {"list", "numbered_list"}
+LIST_INDENT_UNIT = 2
+
+
+def stable_block_id(text: str, index: int) -> str:
+    digest = hashlib.sha1(f"{index}:{text}".encode("utf-8")).hexdigest()[:12]
+    return f"b-{index + 1}-{digest}"
+
+
+def normalize_block_indent(value: Any) -> int:
+    try:
+        numeric = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, numeric)
+
+
+def block_indent_prefix(indent: Any) -> str:
+    return " " * (normalize_block_indent(indent) * LIST_INDENT_UNIT)
+
+
+def markdown_to_note_doc(markdown: str | None) -> dict:
+    text = markdown or ""
+    if not text.strip():
+        return {"version": NOTE_DOC_VERSION, "blocks": []}
+
+    blocks = []
+    chunks = [re.sub(r"^\n+|\n+$", "", chunk) for chunk in re.split(r"\n\s*\n", text) if chunk.strip()]
+    next_index = 0
+
+    def push_block(block_type: str, block_text: str, indent: int = 0) -> None:
+        nonlocal next_index
+        blocks.append({
+            "id": stable_block_id(block_text, next_index),
+            "type": block_type,
+            "text": block_text,
+            "indent": normalize_block_indent(indent) if block_type in LIST_BLOCK_TYPES else 0,
+        })
+        next_index += 1
+
+    for chunk in chunks:
+        block_type = "paragraph"
+        block_text = chunk
+        if chunk.startswith("```"):
+            block_type = "code"
+            block_text = re.sub(r"^```[^\n]*\n?", "", chunk)
+            block_text = re.sub(r"\n?```$", "", block_text)
+        elif re.match(r"^\$\$[\s\S]*\$\$$", chunk):
+            block_type = "equation"
+            block_text = re.sub(r"^\$\$(?:\n)?", "", chunk)
+            block_text = re.sub(r"(?:\n)?\$\$$", "", block_text)
+        elif re.match(r"^#{1,6}\s+", chunk):
+            block_type = "heading"
+            block_text = re.sub(r"^#{1,6}\s+", "", chunk).strip()
+        elif chunk.startswith(">"):
+            block_type = "quote"
+            block_text = "\n".join(line[1:].lstrip() if line.startswith(">") else line for line in chunk.splitlines()).strip()
+        elif re.match(r"^\s*\d+\.\s+", chunk):
+            block_type = "numbered_list"
+        elif re.match(r"^\s*[-*+]\s+", chunk):
+            block_type = "list"
+        if block_type in LIST_BLOCK_TYPES:
+            line_pattern = r"^(\s*)\d+\.\s+(.*)$" if block_type == "numbered_list" else r"^(\s*)[-*+]\s+(.*)$"
+            for line in chunk.splitlines():
+                match = re.match(line_pattern, line)
+                if not match:
+                    continue
+                leading_spaces, item_text = match.groups()
+                indent = len(leading_spaces or "") // LIST_INDENT_UNIT
+                push_block(block_type, item_text.strip(), indent)
+            continue
+        push_block(block_type, block_text)
+    return {"version": NOTE_DOC_VERSION, "blocks": blocks}
+
+
+def normalize_note_doc(value: Any, fallback_markdown: str | None = "") -> dict:
+    if value is None:
+        return markdown_to_note_doc(fallback_markdown)
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return markdown_to_note_doc(fallback_markdown)
+        try:
+            value = json.loads(stripped)
+        except json.JSONDecodeError:
+            return markdown_to_note_doc(value)
+    if not isinstance(value, dict):
+        return markdown_to_note_doc(fallback_markdown)
+
+    raw_blocks = value.get("blocks")
+    if not isinstance(raw_blocks, list):
+        return markdown_to_note_doc(fallback_markdown)
+
+    blocks = []
+    seen_ids: set[str] = set()
+    for index, raw_block in enumerate(raw_blocks):
+        if not isinstance(raw_block, dict):
+            continue
+        text = str(raw_block.get("text") or "")
+        block_type = str(raw_block.get("type") or "paragraph")
+        if block_type not in NOTE_BLOCK_TYPES:
+            block_type = "paragraph"
+        block_id = str(raw_block.get("id") or "").strip() or stable_block_id(text, index)
+        if block_id in seen_ids:
+            block_id = stable_block_id(f"{block_id}:{text}", index)
+        seen_ids.add(block_id)
+        blocks.append({
+            "id": block_id,
+            "type": block_type,
+            "text": text,
+            "indent": normalize_block_indent(raw_block.get("indent")) if block_type in LIST_BLOCK_TYPES else 0,
+        })
+    return {"version": NOTE_DOC_VERSION, "blocks": blocks}
+
+
+def note_doc_to_markdown(note_doc: dict) -> str:
+    parts = []
+    previous_was_list = False
+    for block in normalize_note_doc(note_doc).get("blocks", []):
+        raw_text = str(block.get("text") or "")
+        if not raw_text.strip() and block.get("type") not in {"code", "equation"}:
+            continue
+        block_type = block.get("type") or "paragraph"
+        indent = block_indent_prefix(block.get("indent"))
+        part = ""
+        if block_type == "heading":
+            part = f"## {raw_text.strip()}"
+        elif block_type == "quote":
+            part = "\n".join(f"> {line}" for line in raw_text.strip().splitlines())
+        elif block_type == "list":
+            part = f"{indent}- {raw_text.strip()}"
+        elif block_type == "numbered_list":
+            part = f"{indent}1. {raw_text.strip()}"
+        elif block_type == "equation":
+            part = f"$$\n{raw_text}\n$$"
+        elif block_type == "code":
+            part = f"```\n{raw_text}\n```"
+        else:
+            part = raw_text.strip()
+        is_list = block_type in LIST_BLOCK_TYPES
+        if is_list and previous_was_list and parts:
+            parts[-1] = f"{parts[-1]}\n{part}"
+        else:
+            parts.append(part)
+        previous_was_list = is_list
+    return "\n\n".join(parts)
+
+
+def note_doc_block_ids(note_doc: dict) -> set[str]:
+    return {
+        str(block.get("id"))
+        for block in normalize_note_doc(note_doc).get("blocks", [])
+        if block.get("id")
+    }
+
+
+def excerpt_for_text(value: str | None, limit: int = 420) -> str:
+    text = re.sub(r"\s+", " ", (value or "").strip())
+    return text[:limit]
 
 
 def normalized_collection_ids(payload: dict | None) -> list[int]:
@@ -564,6 +741,7 @@ class AddPaperRequest(BaseModel):
 class UpdatePaperRequest(BaseModel):
     read: Optional[bool] = None
     notes: Optional[str] = None
+    note_doc: Optional[Any] = None
     url: Optional[str] = None
     pdf_url: Optional[str] = None
     tag_ids: Optional[list[int]] = None
@@ -587,6 +765,33 @@ class UpdateCollectionRequest(BaseModel):
     name: Optional[str] = None
     color: Optional[str] = None
     parent_id: Optional[int] = None
+
+
+class CreateCollectionTopicRequest(BaseModel):
+    name: str
+    color: str = "#2f6c4f"
+    description: str = ""
+    parent_id: Optional[int] = None
+    sort_order: Optional[int] = None
+
+
+class UpdateCollectionTopicRequest(BaseModel):
+    name: Optional[str] = None
+    color: Optional[str] = None
+    description: Optional[str] = None
+    parent_id: Optional[int] = None
+    sort_order: Optional[int] = None
+
+
+class NoteBlockAnnotationRequest(BaseModel):
+    block_id: str
+    topic_ids: list[int] = []
+    excerpt: Optional[str] = None
+
+
+class ReplaceNoteTopicAnnotationsRequest(BaseModel):
+    collection_id: int
+    annotations: list[NoteBlockAnnotationRequest] = []
 
 
 class RefreshRequest(BaseModel):
@@ -623,6 +828,11 @@ class UpdatePaperRelationRequest(BaseModel):
 class ClusterRequest(BaseModel):
     paper_ids: list[int] = []
     k: Optional[int] = None
+
+
+class BibTeXExportRequest(BaseModel):
+    paper_ids: list[int] = []
+    collection_id: Optional[int] = None
 
 
 # ---------- Helpers ----------
@@ -721,6 +931,7 @@ def paper_summary_dict(p: Paper) -> dict:
 
 
 def paper_to_dict(p: Paper) -> dict:
+    note_doc = normalize_note_doc(p.note_doc, p.notes)
     return {
         "id": p.id,
         "arxiv_id": p.arxiv_id,
@@ -738,6 +949,7 @@ def paper_to_dict(p: Paper) -> dict:
         "citation_source": p.citation_source or "",
         "read": p.read,
         "notes": p.notes or "",
+        "note_doc": note_doc,
         "added_date": p.added_date.isoformat() if p.added_date else "",
         "tags": [{"id": t.id, "name": t.name, "color": t.color} for t in p.tags],
         "collections": [{"id": c.id, "name": c.name, "color": c.color} for c in p.collections],
@@ -747,6 +959,7 @@ def paper_to_dict(p: Paper) -> dict:
             for rel in (*p.outgoing_relations, *p.incoming_relations)
             for rt in [rel.relation_type]
         }.values()),
+        "note_annotations": [],
     }
 
 def collection_to_dict(c: Collection) -> dict:
@@ -756,6 +969,90 @@ def collection_to_dict(c: Collection) -> dict:
         "color": c.color,
         "parent_id": c.parent_id,
     }
+
+
+def topic_to_dict(topic: CollectionTopic) -> dict:
+    return {
+        "id": topic.id,
+        "collection_id": topic.collection_id,
+        "name": topic.name,
+        "color": topic.color,
+        "description": topic.description or "",
+        "parent_id": topic.parent_id,
+        "sort_order": topic.sort_order or 0,
+    }
+
+
+def annotation_to_dict(annotation: NoteTopicAnnotation) -> dict:
+    return {
+        "id": annotation.id,
+        "paper_id": annotation.paper_id,
+        "collection_id": annotation.collection_id,
+        "topic_id": annotation.topic_id,
+        "block_id": annotation.block_id,
+        "excerpt": annotation.excerpt or "",
+        "topic": topic_to_dict(annotation.topic) if annotation.topic else None,
+    }
+
+
+def load_survey_topics_by_paper(db: Session, paper_ids: list[int], collection_id: int | None) -> dict[int, list[dict]]:
+    if not paper_ids or collection_id is None:
+        return {}
+    rows = db.query(NoteTopicAnnotation).filter(
+        NoteTopicAnnotation.paper_id.in_(paper_ids),
+        NoteTopicAnnotation.collection_id == collection_id,
+    ).all()
+    grouped: dict[int, dict[int, dict]] = {}
+    for row in rows:
+        grouped.setdefault(row.paper_id, {})
+        grouped[row.paper_id][row.topic_id] = topic_to_dict(row.topic)
+    return {paper_id: list(topics.values()) for paper_id, topics in grouped.items()}
+
+
+def load_topic_matches_by_paper(
+    db: Session,
+    paper_ids: list[int],
+    collection_id: int | None,
+    topic_id: int | None,
+) -> dict[int, list[dict]]:
+    if not paper_ids or collection_id is None or topic_id is None:
+        return {}
+    rows = db.query(NoteTopicAnnotation).filter(
+        NoteTopicAnnotation.paper_id.in_(paper_ids),
+        NoteTopicAnnotation.collection_id == collection_id,
+        NoteTopicAnnotation.topic_id == topic_id,
+    ).order_by(NoteTopicAnnotation.paper_id, NoteTopicAnnotation.id).all()
+    grouped: dict[int, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(row.paper_id, []).append({
+            "id": row.id,
+            "block_id": row.block_id,
+            "excerpt": row.excerpt or "",
+            "topic": topic_to_dict(row.topic),
+        })
+    return grouped
+
+
+def load_note_annotations_by_paper(
+    db: Session,
+    paper_ids: list[int],
+    collection_id: int | None,
+) -> dict[int, list[dict]]:
+    if not paper_ids or collection_id is None:
+        return {}
+    rows = db.query(NoteTopicAnnotation).filter(
+        NoteTopicAnnotation.paper_id.in_(paper_ids),
+        NoteTopicAnnotation.collection_id == collection_id,
+    ).order_by(NoteTopicAnnotation.paper_id, NoteTopicAnnotation.block_id, NoteTopicAnnotation.id).all()
+    grouped: dict[int, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(row.paper_id, []).append({
+            "id": row.id,
+            "block_id": row.block_id,
+            "excerpt": row.excerpt or "",
+            "topic": topic_to_dict(row.topic),
+        })
+    return grouped
 
 
 def paper_time_value(p: Paper) -> int:
@@ -1026,6 +1323,7 @@ def build_embedding_layout(papers: list[Paper]) -> dict[int, tuple[float, float]
 def list_papers(
     q: str = Query(""),
     collection_id: Optional[int] = Query(None),
+    topic_id: Optional[int] = Query(None),
     offset: int = Query(0, ge=0),
     limit: int = Query(0, ge=0),
     db: Session = Depends(get_db),
@@ -1038,13 +1336,38 @@ def list_papers(
         )
     if collection_id is not None:
         query = query.filter(Paper.collections.any(Collection.id == collection_id))
+    if topic_id is not None:
+        if collection_id is None:
+            raise HTTPException(status_code=400, detail="Topic filtering requires a collection")
+        topic = db.query(CollectionTopic).filter(
+            CollectionTopic.id == topic_id,
+            CollectionTopic.collection_id == collection_id,
+        ).first()
+        if not topic:
+            raise HTTPException(status_code=404, detail="Survey topic not found")
+        query = query.join(NoteTopicAnnotation, NoteTopicAnnotation.paper_id == Paper.id).filter(
+            NoteTopicAnnotation.collection_id == collection_id,
+            NoteTopicAnnotation.topic_id == topic_id,
+        ).distinct()
     query = query.order_by(Paper.added_date.desc())
     total = query.count()
     if limit > 0:
         papers = query.offset(offset).limit(limit).all()
     else:
         papers = query.all()
-    return {"papers": [paper_to_dict(p) for p in papers], "total": total}
+    paper_ids = [paper.id for paper in papers]
+    survey_topics_by_paper = load_survey_topics_by_paper(db, paper_ids, collection_id)
+    note_annotations_by_paper = load_note_annotations_by_paper(db, paper_ids, collection_id)
+    topic_matches_by_paper = load_topic_matches_by_paper(db, paper_ids, collection_id, topic_id)
+    items = []
+    for paper in papers:
+        item = paper_to_dict(paper)
+        item["survey_topics"] = survey_topics_by_paper.get(paper.id, [])
+        item["survey_topic_ids"] = [topic["id"] for topic in item["survey_topics"]]
+        item["note_annotations"] = note_annotations_by_paper.get(paper.id, [])
+        item["topic_matches"] = topic_matches_by_paper.get(paper.id, [])
+        items.append(item)
+    return {"papers": items, "total": total}
 
 
 @app.post("/api/papers")
@@ -1070,6 +1393,39 @@ def get_paper(paper_id: int, db: Session = Depends(get_db)):
     return paper_to_dict(p)
 
 
+@app.post("/api/exports/biblatex")
+def export_biblatex(req: BibTeXExportRequest, db: Session = Depends(get_db)):
+    paper_ids = [paper_id for paper_id in req.paper_ids if paper_id is not None]
+    filename = "papers-selection.bib"
+
+    if paper_ids:
+        paper_rows = db.query(Paper).filter(Paper.id.in_(paper_ids)).all()
+        paper_by_id = {paper.id: paper for paper in paper_rows}
+        papers = [paper_by_id[paper_id] for paper_id in paper_ids if paper_id in paper_by_id]
+        if not papers:
+            raise HTTPException(status_code=404, detail="No papers found to export")
+    elif req.collection_id is not None:
+        collection = db.query(Collection).filter(Collection.id == req.collection_id).first()
+        if not collection:
+            raise HTTPException(status_code=404, detail="Collection not found")
+        papers = (
+            db.query(Paper)
+            .filter(Paper.collections.any(Collection.id == collection.id))
+            .order_by(Paper.added_date.desc())
+            .all()
+        )
+        filename = biblatex_filename(collection.name)
+    else:
+        raise HTTPException(status_code=400, detail="Select papers or a collection to export")
+
+    return {
+        "filename": filename,
+        "mime_type": "application/x-bibtex;charset=utf-8",
+        "content": format_bibtex_export(papers),
+        "count": len(papers),
+    }
+
+
 @app.patch("/api/papers/{paper_id}")
 def update_paper(paper_id: int, req: UpdatePaperRequest, db: Session = Depends(get_db)):
     p = db.query(Paper).filter(Paper.id == paper_id).first()
@@ -1079,6 +1435,19 @@ def update_paper(paper_id: int, req: UpdatePaperRequest, db: Session = Depends(g
         p.read = req.read
     if req.notes is not None:
         p.notes = req.notes
+        p.note_doc = json.dumps(markdown_to_note_doc(req.notes), separators=(",", ":"))
+    if req.note_doc is not None:
+        note_doc = normalize_note_doc(req.note_doc, p.notes)
+        p.note_doc = json.dumps(note_doc, separators=(",", ":"))
+        p.notes = note_doc_to_markdown(note_doc)
+        block_ids = note_doc_block_ids(note_doc)
+        if block_ids:
+            db.query(NoteTopicAnnotation).filter(
+                NoteTopicAnnotation.paper_id == paper_id,
+                ~NoteTopicAnnotation.block_id.in_(block_ids),
+            ).delete(synchronize_session=False)
+        else:
+            db.query(NoteTopicAnnotation).filter(NoteTopicAnnotation.paper_id == paper_id).delete()
     if req.url is not None:
         p.url = req.url.strip()
     if req.pdf_url is not None:
@@ -1102,6 +1471,7 @@ def delete_paper(paper_id: int, db: Session = Depends(get_db)):
     p = db.query(Paper).filter(Paper.id == paper_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Paper not found")
+    db.query(NoteTopicAnnotation).filter(NoteTopicAnnotation.paper_id == paper_id).delete()
     db.delete(p)
     db.commit()
     clear_semantic_cache(db)
@@ -1129,6 +1499,10 @@ def remove_from_collection(paper_id: int, collection_id: int, db: Session = Depe
     if not p or not c:
         raise HTTPException(status_code=404, detail="Not found")
     if c in p.collections:
+        db.query(NoteTopicAnnotation).filter(
+            NoteTopicAnnotation.paper_id == paper_id,
+            NoteTopicAnnotation.collection_id == collection_id,
+        ).delete()
         p.collections.remove(c)
         db.commit()
         db.refresh(p)
@@ -1672,6 +2046,201 @@ def create_collection(req: CreateCollectionRequest, db: Session = Depends(get_db
     return collection_to_dict(col)
 
 
+@app.get("/api/collections/{col_id}/topics")
+def list_collection_topics(col_id: int, db: Session = Depends(get_db)):
+    collection = db.query(Collection).filter(Collection.id == col_id).first()
+    if not collection:
+        raise HTTPException(status_code=404, detail="Collection not found")
+    topics = db.query(CollectionTopic).filter(
+        CollectionTopic.collection_id == col_id,
+    ).order_by(CollectionTopic.sort_order, func.lower(CollectionTopic.name), CollectionTopic.id).all()
+    return [topic_to_dict(topic) for topic in topics]
+
+
+@app.post("/api/collections/{col_id}/topics")
+def create_collection_topic(col_id: int, req: CreateCollectionTopicRequest, db: Session = Depends(get_db)):
+    collection = db.query(Collection).filter(Collection.id == col_id).first()
+    if not collection:
+        raise HTTPException(status_code=404, detail="Collection not found")
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Survey topic name cannot be empty")
+    existing = db.query(CollectionTopic).filter(
+        CollectionTopic.collection_id == col_id,
+        func.lower(CollectionTopic.name) == name.lower(),
+    ).first()
+    if existing:
+        return topic_to_dict(existing)
+    parent_id = req.parent_id
+    if parent_id is not None:
+        parent = db.query(CollectionTopic).filter(
+            CollectionTopic.id == parent_id,
+            CollectionTopic.collection_id == col_id,
+        ).first()
+        if not parent:
+            raise HTTPException(status_code=400, detail="Parent topic not found")
+    topic = CollectionTopic(
+        collection_id=col_id,
+        name=name,
+        color=normalize_color(req.color) or default_relation_type_color(name, db.query(CollectionTopic).filter(CollectionTopic.collection_id == col_id).count()),
+        description=req.description.strip(),
+        parent_id=parent_id,
+        sort_order=req.sort_order if req.sort_order is not None else db.query(CollectionTopic).filter(CollectionTopic.collection_id == col_id).count(),
+        created_at=datetime.utcnow(),
+        updated_at=datetime.utcnow(),
+    )
+    db.add(topic)
+    db.commit()
+    db.refresh(topic)
+    clear_semantic_cache(db)
+    return topic_to_dict(topic)
+
+
+@app.patch("/api/collections/{col_id}/topics/{topic_id}")
+def update_collection_topic(col_id: int, topic_id: int, req: UpdateCollectionTopicRequest, db: Session = Depends(get_db)):
+    topic = db.query(CollectionTopic).filter(
+        CollectionTopic.id == topic_id,
+        CollectionTopic.collection_id == col_id,
+    ).first()
+    if not topic:
+        raise HTTPException(status_code=404, detail="Survey topic not found")
+    if req.name is not None:
+        name = req.name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Survey topic name cannot be empty")
+        existing = db.query(CollectionTopic).filter(
+            CollectionTopic.collection_id == col_id,
+            func.lower(CollectionTopic.name) == name.lower(),
+            CollectionTopic.id != topic_id,
+        ).first()
+        if existing:
+            raise HTTPException(status_code=409, detail="A survey topic with that name already exists")
+        topic.name = name
+    if req.color is not None:
+        topic.color = normalize_color(req.color) or topic.color
+    if req.description is not None:
+        topic.description = req.description.strip()
+    if req.parent_id is not None:
+        if req.parent_id == 0:
+            topic.parent_id = None
+        else:
+            if req.parent_id == topic_id:
+                raise HTTPException(status_code=400, detail="Topic cannot be its own parent")
+            parent = db.query(CollectionTopic).filter(
+                CollectionTopic.id == req.parent_id,
+                CollectionTopic.collection_id == col_id,
+            ).first()
+            if not parent:
+                raise HTTPException(status_code=400, detail="Parent topic not found")
+            topic.parent_id = parent.id
+    if req.sort_order is not None:
+        topic.sort_order = req.sort_order
+    topic.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(topic)
+    clear_semantic_cache(db)
+    return topic_to_dict(topic)
+
+
+@app.delete("/api/collections/{col_id}/topics/{topic_id}")
+def delete_collection_topic(col_id: int, topic_id: int, db: Session = Depends(get_db)):
+    topic = db.query(CollectionTopic).filter(
+        CollectionTopic.id == topic_id,
+        CollectionTopic.collection_id == col_id,
+    ).first()
+    if not topic:
+        raise HTTPException(status_code=404, detail="Survey topic not found")
+    db.query(NoteTopicAnnotation).filter(NoteTopicAnnotation.topic_id == topic_id).delete()
+    db.query(CollectionTopic).filter(CollectionTopic.parent_id == topic_id).update({CollectionTopic.parent_id: None})
+    db.delete(topic)
+    db.commit()
+    clear_semantic_cache(db)
+    return {"ok": True}
+
+
+@app.get("/api/papers/{paper_id}/note-topic-annotations")
+def list_note_topic_annotations(
+    paper_id: int,
+    collection_id: int = Query(...),
+    db: Session = Depends(get_db),
+):
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+    collection = db.query(Collection).filter(Collection.id == collection_id).first()
+    if not paper or not collection:
+        raise HTTPException(status_code=404, detail="Paper or collection not found")
+    if collection not in paper.collections:
+        raise HTTPException(status_code=400, detail="Paper is not part of the selected collection")
+    annotations = db.query(NoteTopicAnnotation).filter(
+        NoteTopicAnnotation.paper_id == paper_id,
+        NoteTopicAnnotation.collection_id == collection_id,
+    ).order_by(NoteTopicAnnotation.block_id, NoteTopicAnnotation.id).all()
+    return [annotation_to_dict(annotation) for annotation in annotations]
+
+
+@app.put("/api/papers/{paper_id}/note-topic-annotations")
+def replace_note_topic_annotations(
+    paper_id: int,
+    req: ReplaceNoteTopicAnnotationsRequest,
+    db: Session = Depends(get_db),
+):
+    paper = db.query(Paper).filter(Paper.id == paper_id).first()
+    collection = db.query(Collection).filter(Collection.id == req.collection_id).first()
+    if not paper or not collection:
+        raise HTTPException(status_code=404, detail="Paper or collection not found")
+    if collection not in paper.collections:
+        raise HTTPException(status_code=400, detail="Paper is not part of the selected collection")
+
+    requested_topic_ids = {
+        int(topic_id)
+        for item in req.annotations
+        for topic_id in item.topic_ids
+        if int(topic_id) > 0
+    }
+    if requested_topic_ids:
+        topics = db.query(CollectionTopic).filter(
+            CollectionTopic.collection_id == req.collection_id,
+            CollectionTopic.id.in_(requested_topic_ids),
+        ).all()
+        found_ids = {topic.id for topic in topics}
+        missing = requested_topic_ids - found_ids
+        if missing:
+            raise HTTPException(status_code=400, detail="Survey topic does not belong to this collection")
+
+    db.query(NoteTopicAnnotation).filter(
+        NoteTopicAnnotation.paper_id == paper_id,
+        NoteTopicAnnotation.collection_id == req.collection_id,
+    ).delete()
+
+    now = datetime.utcnow()
+    for item in req.annotations:
+        block_id = item.block_id.strip()
+        if not block_id:
+            continue
+        excerpt = excerpt_for_text(item.excerpt)
+        seen_topics: set[int] = set()
+        for topic_id in item.topic_ids:
+            topic_id = int(topic_id)
+            if topic_id <= 0 or topic_id in seen_topics:
+                continue
+            seen_topics.add(topic_id)
+            db.add(NoteTopicAnnotation(
+                paper_id=paper_id,
+                collection_id=req.collection_id,
+                topic_id=topic_id,
+                block_id=block_id,
+                excerpt=excerpt,
+                created_at=now,
+                updated_at=now,
+            ))
+    db.commit()
+    clear_semantic_cache(db)
+    annotations = db.query(NoteTopicAnnotation).filter(
+        NoteTopicAnnotation.paper_id == paper_id,
+        NoteTopicAnnotation.collection_id == req.collection_id,
+    ).order_by(NoteTopicAnnotation.block_id, NoteTopicAnnotation.id).all()
+    return [annotation_to_dict(annotation) for annotation in annotations]
+
+
 @app.patch("/api/collections/{col_id}")
 def update_collection(col_id: int, req: UpdateCollectionRequest, db: Session = Depends(get_db)):
     col = db.query(Collection).filter(Collection.id == col_id).first()
@@ -1707,6 +2276,8 @@ def delete_collection(col_id: int, db: Session = Depends(get_db)):
     if not col:
         raise HTTPException(status_code=404, detail="Collection not found")
     db.query(GraphNodePosition).filter(GraphNodePosition.collection_id == col_id).delete()
+    db.query(NoteTopicAnnotation).filter(NoteTopicAnnotation.collection_id == col_id).delete()
+    db.query(CollectionTopic).filter(CollectionTopic.collection_id == col_id).delete()
     db.delete(col)
     db.commit()
     clear_semantic_cache(db)

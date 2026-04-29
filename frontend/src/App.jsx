@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import useStore, { filterPapers } from './store'
 import { useKeyboard } from './hooks/useKeyboard'
 import CollectionsSidebar from './components/CollectionsSidebar'
@@ -18,13 +18,15 @@ import SettingsModal from './components/modals/SettingsModal'
 import NotesModal from './components/modals/NotesModal'
 
 export default function App() {
+  const contextMenuRef = useRef(null)
   const {
     papers, selectedId, selectedIds, workspaceMode, viewMode, sidebarWidth, listPanelWidth,
     addOpen, tagsModalPaper, importOpen, relatedTypePicker, graphView, clusterView, helpOpen, tagOverlayOpen, settingsOpen, notesModalPaperId,
     similarView,
     toastMsg,
-    loadPapers, loadTags, loadCollections, loadRelationTypes, loadJobs, setSidebarWidth, setListPanelWidth,
-    query, activeCollectionId, filterMode, filterTagId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
+    hasHydrated,
+    loadPapers, loadTags, loadCollections, loadSurveyTopics, loadRelationTypes, loadJobs, setSidebarWidth, setListPanelWidth,
+    query, activeCollectionId, filterMode, filterTagId, filterSurveyTopicId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
     setWorkspaceMode, setViewMode, openAdd, openImport, refreshPaperMetadata, openJobs, openGraph, closeGraph, openSettings, openHelp, clearSelection, showToast,
   } = useStore()
   const [contextMenu, setContextMenu] = useState(null)
@@ -45,50 +47,71 @@ export default function App() {
     )
   const selectedPapers = papers.filter((p) => selectedIds.includes(p.id))
   const filteredPapers = useMemo(
-    () => filterPapers(papers, { filterMode, filterTagId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin }),
-    [papers, filterMode, filterTagId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin]
+    () => filterPapers(papers, { filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin }),
+    [papers, filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin]
   )
 
   useKeyboard()
 
   // Initial load
   useEffect(() => {
+    if (!hasHydrated) return
     loadTags()
     loadCollections()
     loadRelationTypes()
-  }, [])
+  }, [hasHydrated])
+
+  useEffect(() => {
+    if (!hasHydrated) return
+    loadSurveyTopics(activeCollectionId)
+  }, [hasHydrated, activeCollectionId])
 
   // Reload papers when query or active collection changes
   useEffect(() => {
+    if (!hasHydrated) return
     loadPapers()
-  }, [query, activeCollectionId])
+  }, [hasHydrated, query, activeCollectionId, filterSurveyTopicId])
 
   useEffect(() => {
+    if (!hasHydrated) return undefined
     loadJobs().catch(() => {})
     const timer = window.setInterval(() => {
       loadJobs().catch(() => {})
     }, 2000)
     return () => window.clearInterval(timer)
-  }, [loadJobs])
+  }, [hasHydrated, loadJobs])
 
   useEffect(() => {
     if (!contextMenu) return undefined
     const close = () => setContextMenu(null)
+    const closeOnScroll = (event) => {
+      if (contextMenuRef.current?.contains(event.target)) return
+      close()
+    }
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') close()
     }
     window.addEventListener('click', close)
     window.addEventListener('blur', close)
     window.addEventListener('resize', close)
-    window.addEventListener('scroll', close, true)
+    window.addEventListener('scroll', closeOnScroll, true)
     window.addEventListener('keydown', handleKeyDown)
     return () => {
       window.removeEventListener('click', close)
       window.removeEventListener('blur', close)
       window.removeEventListener('resize', close)
-      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('scroll', closeOnScroll, true)
       window.removeEventListener('keydown', handleKeyDown)
     }
+  }, [contextMenu])
+
+  useLayoutEffect(() => {
+    if (!contextMenu || !contextMenuRef.current) return
+    const rect = contextMenuRef.current.getBoundingClientRect()
+    const nextX = Math.min(contextMenu.x, Math.max(8, window.innerWidth - rect.width - 8))
+    const nextY = Math.min(contextMenu.y, Math.max(8, window.innerHeight - rect.height - 8))
+    if (nextX === contextMenu.x && nextY === contextMenu.y) return
+    setContextMenu((prev) => (prev ? { ...prev, x: nextX, y: nextY } : prev))
   }, [contextMenu])
 
   const handleContextMenu = (event) => {
@@ -208,6 +231,7 @@ export default function App() {
 
       {contextMenu && (
         <div
+          ref={contextMenuRef}
           className="app-context-menu"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}

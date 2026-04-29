@@ -190,7 +190,7 @@ export function useKeyboard() {
         case 'Enter':
           if (paper && !hasMultiSelection) {
             e.preventDefault()
-            s.startEditNotes()
+            s.openNotesModal(paper.id)
           }
           break
         case 's': if (paper) s.openSimilarView(paper); break

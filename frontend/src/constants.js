@@ -9,6 +9,7 @@ export const COLUMN_DEFS = [
   { id: 'added',      label: 'Added',       width: 80,  minWidth: 70,  sortable: true,  alwaysOn: false },
   { id: 'citations',  label: 'Citations',   width: 88,  minWidth: 76,  sortable: true,  alwaysOn: false },
   { id: 'tags',       label: 'Tags',        width: 170, minWidth: 110, sortable: false, alwaysOn: false },
+  { id: 'survey_topics', label: 'Survey',   width: 190, minWidth: 120, sortable: false, alwaysOn: false },
   { id: 'arxiv_id',   label: 'Identifier',  width: 132, minWidth: 110, sortable: false, alwaysOn: false },
   { id: 'notes',      label: 'Notes',       width: 140, minWidth: 100, sortable: false, alwaysOn: false },
 ]

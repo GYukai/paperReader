@@ -15,6 +15,7 @@ const SHORTCUTS = [
   ['s', 'Show similar papers'],
   ['g', 'Open graph view'],
   ['e', 'Open notes overlay'],
+  ['⌥/Alt+1..9', 'Toggle topic 1–9 on selected note blocks'],
   ['Cmd/Ctrl+C', 'Copy selected paper as markdown link'],
   ['D', 'Delete paper'],
   ['I', 'Import .bib file'],

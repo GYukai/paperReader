@@ -1,10 +1,9 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo } from 'react'
+import * as api from '../api'
 import useStore from '../store'
 import MarkdownPreview from './MarkdownPreview'
-import { handleMarkdownListEditing, handleMarkdownShortcut } from '../utils/markdownEditing'
-import useTextHistory from '../hooks/useTextHistory'
 import { openInDefaultApp } from '../utils/native'
-import { toBibTeXEntry } from '../utils/bibtex'
+import { blockToMarkdown, computeListPresentation, noteDocFromPaper } from '../utils/noteBlocks'
 import { getPaperIdentifierText, getPaperMetaLine } from '../utils/papers'
 
 function TagChip({ tag }) {
@@ -113,7 +112,6 @@ function RelationItem({ relation, groupName, onSelectPaper, onUpdateDescription,
 
 export default function PaperDetail({ paper }) {
   const {
-    editingNotes, stopEditNotes, startEditNotes,
     updatePaper, deletePaper, openTags, openSimilarView, openGraph, showToast, recordOpen,
     addToCollection, removeFromCollection, collections, refreshPaperMetadata, openJobs,
     openRelatedTypePicker, openRelatedPicker, removePaperRelation, updatePaperRelation, selectPaper, openNotesModal,
@@ -125,19 +123,10 @@ export default function PaperDetail({ paper }) {
   const [editingLinks, setEditingLinks] = useState(false)
   const [sourceUrlVal, setSourceUrlVal] = useState(paper.url || '')
   const [pdfUrlVal, setPdfUrlVal] = useState(paper.pdf_url || '')
-  const notesRef = useRef(null)
-  const {
-    value: notesVal,
-    setValue: setNotesVal,
-    resetValue: resetNotesVal,
-    undo: undoNotes,
-    redo: redoNotes,
-    canUndo: canUndoNotes,
-    canRedo: canRedoNotes,
-  } = useTextHistory(paper.notes || '')
-
-  // Sync notes value when paper changes
-  useEffect(() => { resetNotesVal(paper.notes || '') }, [paper.id, paper.notes])
+  const noteDoc = noteDocFromPaper(paper)
+  const noteBlocks = noteDoc.blocks.filter((block) => block.text.trim())
+  const listPresentation = useMemo(() => computeListPresentation(noteBlocks), [noteBlocks])
+  const noteAnnotations = paper.note_annotations ?? paper.topic_matches ?? []
   useEffect(() => {
     setCitationCountVal(String(paper.citation_count ?? 0))
     setCitationSourceVal(paper.citation_source || '')
@@ -148,21 +137,6 @@ export default function PaperDetail({ paper }) {
     setPdfUrlVal(paper.pdf_url || '')
     setEditingLinks(false)
   }, [paper.id, paper.url, paper.pdf_url])
-
-  // Focus textarea when editing starts
-  useEffect(() => {
-    if (editingNotes && notesRef.current) {
-      notesRef.current.focus()
-      notesRef.current.selectionStart = notesRef.current.value.length
-    }
-  }, [editingNotes])
-
-  const saveNotes = async () => {
-    stopEditNotes()
-    if (notesVal !== (paper.notes || '')) {
-      await updatePaper(paper.id, { notes: notesVal })
-    }
-  }
 
   const handleDelete = async () => {
     if (window.confirm(`Delete "${paper.title}"?`)) {
@@ -182,9 +156,10 @@ export default function PaperDetail({ paper }) {
     }
   }
 
-  const handleCopyBibTeX = async () => {
-    const entry = toBibTeXEntry(paper)
+  const handleCopyBibLaTeX = async () => {
     try {
+      const result = await api.exportBiblatex({ paperIds: [paper.id] })
+      const entry = result.content || ''
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(entry)
       } else {
@@ -198,9 +173,9 @@ export default function PaperDetail({ paper }) {
         document.execCommand('copy')
         document.body.removeChild(textarea)
       }
-      showToast('Copied BibTeX reference.')
+      showToast('Copied BibLaTeX reference.')
     } catch (error) {
-      showToast(error?.message || 'Failed to copy BibTeX reference.', true)
+      showToast(error?.message || 'Failed to copy BibLaTeX reference.', true)
     }
   }
 
@@ -267,7 +242,7 @@ export default function PaperDetail({ paper }) {
             Abstract
           </button>
           <button onClick={handleRefreshMetadata} title="Refresh metadata">Refresh</button>
-          <button onClick={handleCopyBibTeX} title="Copy BibTeX reference">Copy BibTeX</button>
+          <button onClick={handleCopyBibLaTeX} title="Copy BibLaTeX reference">Copy BibLaTeX</button>
           <button onClick={handleOpenScholar} title="Search this title on Google Scholar">Scholar</button>
           <button onClick={() => openSimilarView(paper)} title="Similar papers (s)">Similar</button>
           <button onClick={() => openRelatedTypePicker(paper)} title="Add related paper">Add Related</button>
@@ -286,45 +261,62 @@ export default function PaperDetail({ paper }) {
       {/* Notes */}
       <div className="detail-section">
         <div className="detail-section-label">
-          Notes <span className="hint-small">(Enter to edit, e for overlay, Cmd+Enter to save)</span>
+          Notes <span className="hint-small">(block editor, e to open)</span>
           <button className="notes-expand-btn" onClick={() => openNotesModal(paper.id)} title="Open notes overlay">&#x26F6;</button>
         </div>
-        {editingNotes ? (
-          <textarea
-            ref={notesRef}
-            id="detail-notes-editor"
-            value={notesVal}
-            onChange={(e) => setNotesVal(e.target.value)}
-            onBlur={saveNotes}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
-                e.preventDefault()
-                if (e.shiftKey) {
-                  if (canRedoNotes) redoNotes()
-                } else if (canUndoNotes) {
-                  undoNotes()
-                }
-                return
-              }
-              if (handleMarkdownListEditing(e, notesRef.current, setNotesVal)) return
-              if (handleMarkdownShortcut(e, notesRef.current, setNotesVal)) return
-              if (e.key === 'Escape') saveNotes()
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveNotes()
-            }}
-            placeholder="Add notes..."
-          />
-        ) : (
-          <div
-            id="detail-notes"
-            className="markdown-body"
-            style={{ color: paper.notes ? 'var(--text2)' : 'var(--text3)' }}
-            onClick={startEditNotes}
-          >
-            {paper.notes
-              ? <MarkdownPreview>{paper.notes}</MarkdownPreview>
-              : '(no notes - press Enter to edit, or e for overlay)'}
-          </div>
-        )}
+        <div
+          id="detail-notes"
+          className="markdown-body detail-block-notes"
+          style={{ color: noteBlocks.length ? 'var(--text2)' : 'var(--text3)' }}
+          onClick={() => openNotesModal(paper.id)}
+        >
+          {noteBlocks.length ? (
+            noteBlocks.slice(0, 4).map((block) => {
+              const matches = noteAnnotations.filter((match) => match.block_id === block.id)
+              const firstTopic = matches[0]?.topic
+              const isListBlock = block.type === 'list' || block.type === 'numbered_list'
+              const listMeta = listPresentation[block.id] ?? { indent: 0, number: null }
+              const listMarker = block.type === 'numbered_list' ? `${listMeta.number ?? 1}.` : '•'
+              return (
+                <div
+                  key={block.id}
+                  className={`detail-note-block type-${block.type}${isListBlock ? ' is-list-item' : ''}${matches.length ? ' has-topic-match' : ''}`}
+                  style={{
+                    ...(firstTopic ? { borderLeftColor: firstTopic.color } : {}),
+                    ...(isListBlock ? { '--list-indent-level': listMeta.indent } : {}),
+                  }}
+                >
+                  {matches.length > 0 && (
+                    <div className="detail-note-topic-row">
+                      {matches.map((match) => (
+                        <span
+                          key={match.id}
+                          className="tag-chip survey-topic-chip"
+                          style={{ background: (match.topic?.color || '#2f6c4f') + '22', color: match.topic?.color || '#2f6c4f', borderColor: (match.topic?.color || '#2f6c4f') + '66' }}
+                        >
+                          {match.topic?.name || 'Survey topic'}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {isListBlock ? (
+                    <div className="detail-note-list-shell">
+                      <span className="detail-note-list-marker" aria-hidden="true">{listMarker}</span>
+                      <div className="detail-note-list-content markdown-body">
+                        <MarkdownPreview>{block.text.trim()}</MarkdownPreview>
+                      </div>
+                    </div>
+                  ) : (
+                    <MarkdownPreview>{blockToMarkdown(block)}</MarkdownPreview>
+                  )}
+                </div>
+              )
+            })
+          ) : (
+            '(no notes - press e or double-click the paper to edit)'
+          )}
+          {noteBlocks.length > 4 && <div className="hint-small">Open block editor to view {noteBlocks.length - 4} more blocks.</div>}
+        </div>
       </div>
 
       <div id="detail-title">{paper.title}</div>

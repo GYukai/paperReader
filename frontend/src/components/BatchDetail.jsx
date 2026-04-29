@@ -1,5 +1,5 @@
+import * as api from '../api'
 import useStore from '../store'
-import { toBibTeXEntry } from '../utils/bibtex'
 import { getPaperMetaLine } from '../utils/papers'
 
 function downloadText(filename, content, mimeType) {
@@ -101,10 +101,18 @@ export default function BatchDetail({ papers }) {
     showToast('Exported selection as CSV.')
   }
 
-  const handleExportBib = () => {
-    const content = papers.map(toBibTeXEntry).join('\n\n')
-    downloadText('papers-selection.bib', content, 'application/x-bibtex;charset=utf-8')
-    showToast('Exported selection as BibTeX.')
+  const handleExportBibLaTeX = async () => {
+    try {
+      const result = await api.exportBiblatex({ paperIds: papers.map((paper) => paper.id) })
+      if (!result.count) {
+        showToast('No selected papers to export.', true)
+        return
+      }
+      downloadText(result.filename || 'papers-selection.bib', result.content || '', result.mime_type || 'application/x-bibtex;charset=utf-8')
+      showToast('Exported selection as BibLaTeX.')
+    } catch (e) {
+      showToast(e.message, true)
+    }
   }
 
   return (
@@ -121,7 +129,7 @@ export default function BatchDetail({ papers }) {
         <button onClick={() => handleReadUpdate(true)}>Mark Read</button>
         <button onClick={() => handleReadUpdate(false)}>Mark Unread</button>
         <button onClick={handleExportCsv}>Export CSV</button>
-        <button onClick={handleExportBib}>Export BibTeX</button>
+        <button onClick={handleExportBibLaTeX}>Export BibLaTeX</button>
         <button className="btn-delete" onClick={handleDelete}>Delete Selected</button>
       </div>
 
