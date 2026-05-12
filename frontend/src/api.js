@@ -30,6 +30,14 @@ export const addPaper = ({ url = '', doi = '', collectionId = null } = {}) =>
   request('POST', '/api/papers', { url, doi, collection_id: collectionId })
 export const getPaper = (id) => request('GET', `/api/papers/${id}`)
 export const updatePaper = (id, data) => request('PATCH', `/api/papers/${id}`, data)
+export const batchPapers = ({ paperIds = [], action, tagIds = [], collectionId = null, read = null }) =>
+  request('PATCH', '/api/papers/batch', {
+    paper_ids: paperIds,
+    action,
+    tag_ids: tagIds,
+    collection_id: collectionId,
+    read,
+  })
 export const deletePaper = (id) => request('DELETE', `/api/papers/${id}`)
 export const getSimilar = (id) => request('GET', `/api/papers/${id}/similar`)
 export const getGraph = (id, collectionId = null) => {

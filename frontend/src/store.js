@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import * as api from './api'
 import { COLUMN_DEFS, DEFAULT_COLUMN_WIDTHS, DEFAULT_VISIBLE_COLS } from './constants'
+import { createBatchSlice } from './storeSlices/batchSlice'
 
 const _inflight = new Map()
 let _toastTimer = null
@@ -27,6 +28,24 @@ function replacePaper(items, updated) {
       }
       : paper
   ))
+}
+
+function replacePapers(items, updatedItems = []) {
+  const updatedById = new Map(updatedItems.map((paper) => [paper.id, paper]))
+  if (updatedById.size === 0) return items
+  return items.map((paper) => {
+    const updated = updatedById.get(paper.id)
+    return updated ? replacePaper([paper], updated)[0] : paper
+  })
+}
+
+function applyBatchResultToItems(items, result) {
+  const deleted = new Set(result.deleted_ids ?? [])
+  return replacePapers(items.filter((paper) => !deleted.has(paper.id)), result.papers ?? [])
+}
+
+function batchIds(paperIds) {
+  return Array.from(new Set((paperIds || []).filter((id) => id != null)))
 }
 
 function jobAffectsPapers(job) {
@@ -665,30 +684,7 @@ const useStore = create(
         return updated
       },
 
-      batchUpdateRead: async (paperIds, read) => {
-        await Promise.all(paperIds.map((paperId) => api.updatePaper(paperId, { read })))
-        await get().loadPapers()
-      },
-
-      batchAddTags: async (paperIds, tagIds) => {
-        const papersById = Object.fromEntries(get().papers.map((paper) => [paper.id, paper]))
-        await Promise.all(paperIds.map((paperId) => {
-          const paper = papersById[paperId]
-          const merged = Array.from(new Set([...(paper?.tags.map((tag) => tag.id) ?? []), ...tagIds]))
-          return api.updatePaper(paperId, { tag_ids: merged })
-        }))
-        await get().loadPapers()
-      },
-
-      batchRemoveTag: async (paperIds, tagId) => {
-        const papersById = Object.fromEntries(get().papers.map((paper) => [paper.id, paper]))
-        await Promise.all(paperIds.map((paperId) => {
-          const paper = papersById[paperId]
-          const remaining = (paper?.tags.map((tag) => tag.id) ?? []).filter((id) => id !== tagId)
-          return api.updatePaper(paperId, { tag_ids: remaining })
-        }))
-        await get().loadPapers()
-      },
+      ...createBatchSlice(set, get, api, { applyBatchResultToItems, batchIds }),
 
       deletePaper: async (id) => {
         await api.deletePaper(id)
@@ -697,16 +693,6 @@ const useStore = create(
           selectedId: s.selectedId === id ? null : s.selectedId,
           selectedIds: s.selectedIds.filter((pid) => pid !== id),
           selectionAnchorId: s.selectionAnchorId === id ? null : s.selectionAnchorId,
-        }))
-      },
-
-      batchDeletePapers: async (paperIds) => {
-        await Promise.all(paperIds.map((paperId) => api.deletePaper(paperId)))
-        set((s) => ({
-          papers: s.papers.filter((paper) => !paperIds.includes(paper.id)),
-          selectedId: null,
-          selectedIds: [],
-          selectionAnchorId: null,
         }))
       },
 
@@ -723,30 +709,6 @@ const useStore = create(
           similarView: s.similarView ? { ...s.similarView, originalPapers: replacePaper(s.similarView.originalPapers, updated) } : null,
         }))
         return updated
-      },
-
-      batchSetCollection: async (paperIds, colId, shouldAdd) => {
-        await Promise.all(
-          paperIds.map((paperId) => (
-            shouldAdd ? api.addToCollection(paperId, colId) : api.removeFromCollection(paperId, colId)
-          ))
-        )
-        await get().loadPapers()
-      },
-
-      batchMoveToCollection: async (paperIds, targetColId) => {
-        const papersById = Object.fromEntries(get().papers.map((paper) => [paper.id, paper]))
-        await Promise.all(
-          paperIds.map(async (paperId) => {
-            const paper = papersById[paperId]
-            const currentIds = (paper?.collections || []).map((col) => col.id)
-            await Promise.all(currentIds.filter((id) => id !== targetColId).map((colId) => api.removeFromCollection(paperId, colId)))
-            if (!currentIds.includes(targetColId)) {
-              await api.addToCollection(paperId, targetColId)
-            }
-          })
-        )
-        await get().loadPapers()
       },
 
       // ── API: tags ─────────────────────────────────────────────────

@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { shallow } from 'zustand/shallow'
 import useStore, { filterPapers } from './store'
 import { useKeyboard } from './hooks/useKeyboard'
 import CollectionsSidebar from './components/CollectionsSidebar'
@@ -6,16 +7,17 @@ import Toolbar from './components/Toolbar'
 import PaperList from './components/PaperList'
 import PaperDetail from './components/PaperDetail'
 import BatchDetail from './components/BatchDetail'
-import GraphPanel from './components/GraphPanel'
 import AddModal from './components/modals/AddModal'
 import TagsModal from './components/modals/TagsModal'
-import ImportModal from './components/modals/ImportModal'
 import RelatedTypeModal from './components/modals/RelatedTypeModal'
-import ClusterModal from './components/modals/ClusterModal'
-import HelpModal from './components/modals/HelpModal'
-import TagOverlay from './components/TagOverlay'
-import SettingsModal from './components/modals/SettingsModal'
-import NotesModal from './components/modals/NotesModal'
+
+const GraphPanel = lazy(() => import('./components/GraphPanel'))
+const ImportModal = lazy(() => import('./components/modals/ImportModal'))
+const ClusterModal = lazy(() => import('./components/modals/ClusterModal'))
+const HelpModal = lazy(() => import('./components/modals/HelpModal'))
+const TagOverlay = lazy(() => import('./components/TagOverlay'))
+const SettingsModal = lazy(() => import('./components/modals/SettingsModal'))
+const NotesModal = lazy(() => import('./components/modals/NotesModal'))
 
 export default function App() {
   const contextMenuRef = useRef(null)
@@ -28,7 +30,58 @@ export default function App() {
     loadPapers, loadTags, loadCollections, loadSurveyTopics, loadRelationTypes, loadJobs, setSidebarWidth, setListPanelWidth,
     query, activeCollectionId, filterMode, filterTagId, filterSurveyTopicId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
     setWorkspaceMode, setViewMode, openAdd, openImport, refreshPaperMetadata, openJobs, openGraph, closeGraph, openSettings, openHelp, clearSelection, showToast,
-  } = useStore()
+  } = useStore((s) => ({
+    papers: s.papers,
+    selectedId: s.selectedId,
+    selectedIds: s.selectedIds,
+    workspaceMode: s.workspaceMode,
+    viewMode: s.viewMode,
+    sidebarWidth: s.sidebarWidth,
+    listPanelWidth: s.listPanelWidth,
+    addOpen: s.addOpen,
+    tagsModalPaper: s.tagsModalPaper,
+    importOpen: s.importOpen,
+    relatedTypePicker: s.relatedTypePicker,
+    graphView: s.graphView,
+    clusterView: s.clusterView,
+    helpOpen: s.helpOpen,
+    tagOverlayOpen: s.tagOverlayOpen,
+    settingsOpen: s.settingsOpen,
+    notesModalPaperId: s.notesModalPaperId,
+    similarView: s.similarView,
+    toastMsg: s.toastMsg,
+    hasHydrated: s.hasHydrated,
+    loadPapers: s.loadPapers,
+    loadTags: s.loadTags,
+    loadCollections: s.loadCollections,
+    loadSurveyTopics: s.loadSurveyTopics,
+    loadRelationTypes: s.loadRelationTypes,
+    loadJobs: s.loadJobs,
+    setSidebarWidth: s.setSidebarWidth,
+    setListPanelWidth: s.setListPanelWidth,
+    query: s.query,
+    activeCollectionId: s.activeCollectionId,
+    filterMode: s.filterMode,
+    filterTagId: s.filterTagId,
+    filterSurveyTopicId: s.filterSurveyTopicId,
+    filterYearMin: s.filterYearMin,
+    filterYearMax: s.filterYearMax,
+    filterCitationMin: s.filterCitationMin,
+    filterCitationMax: s.filterCitationMax,
+    filterSimilarityMin: s.filterSimilarityMin,
+    setWorkspaceMode: s.setWorkspaceMode,
+    setViewMode: s.setViewMode,
+    openAdd: s.openAdd,
+    openImport: s.openImport,
+    refreshPaperMetadata: s.refreshPaperMetadata,
+    openJobs: s.openJobs,
+    openGraph: s.openGraph,
+    closeGraph: s.closeGraph,
+    openSettings: s.openSettings,
+    openHelp: s.openHelp,
+    clearSelection: s.clearSelection,
+    showToast: s.showToast,
+  }), shallow)
   const [contextMenu, setContextMenu] = useState(null)
 
   const selectedPaper = similarView
@@ -184,7 +237,9 @@ export default function App() {
       <div id="left-panel" style={workspaceMode === 'graph' ? undefined : { width: listPanelWidth }}>
         <Toolbar />
         {workspaceMode === 'graph' ? (
-          <GraphPanel graphView={graphView} />
+          <Suspense fallback={<div className="empty-list">Loading graph…</div>}>
+            <GraphPanel graphView={graphView} />
+          </Suspense>
         ) : (
           <div id="paper-list" className={viewMode === 'table' ? 'table-mode' : ''}>
             <PaperList />
@@ -215,6 +270,7 @@ export default function App() {
 
       {addOpen && <AddModal />}
       {tagsModalPaper && <TagsModal selection={tagsModalPaper} />}
+      <Suspense fallback={null}>
       {importOpen && <ImportModal />}
       {relatedTypePicker && <RelatedTypeModal paper={relatedTypePicker.paper} />}
       {clusterView && <ClusterModal paperIds={clusterView.paperIds} k={clusterView.k} />}
@@ -222,6 +278,7 @@ export default function App() {
       {tagOverlayOpen && <TagOverlay />}
       {settingsOpen && <SettingsModal />}
       {notesModalPaper && <NotesModal paper={notesModalPaper} />}
+      </Suspense>
 
       {toastMsg && (
         <div className={`toast${toastMsg.isError ? ' toast-error' : ''}`}>

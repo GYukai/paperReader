@@ -1,8 +1,74 @@
 import { useMemo, useEffect, useRef, useState } from 'react'
+import { shallow } from 'zustand/shallow'
 import useStore, { filterPapers } from '../store'
 import { COLUMN_DEFS } from '../constants'
 import { noteDocFromPaper, noteDocPreviewText } from '../utils/noteBlocks'
 import { getPaperIdentifierText, getPaperMetaLine } from '../utils/papers'
+
+const VIRTUAL_LIMIT = 180
+const LIST_ROW_HEIGHT = 78
+const TABLE_ROW_HEIGHT = 34
+
+function useVirtualWindow(count, rowHeight, overscan = 8) {
+  const [viewport, setViewport] = useState({ scrollTop: 0, height: 0 })
+
+  useEffect(() => {
+    const scroller = document.getElementById('paper-list')
+    if (!scroller) return undefined
+
+    const update = () => {
+      setViewport({
+        scrollTop: scroller.scrollTop,
+        height: scroller.clientHeight,
+      })
+    }
+
+    update()
+    scroller.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('resize', update)
+    return () => {
+      scroller.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [])
+
+  if (count <= VIRTUAL_LIMIT || viewport.height <= 0) {
+    return { start: 0, end: count, top: 0, bottom: 0, enabled: false }
+  }
+
+  const visibleCount = Math.ceil(viewport.height / rowHeight)
+  const start = Math.max(0, Math.floor(viewport.scrollTop / rowHeight) - overscan)
+  const end = Math.min(count, start + visibleCount + overscan * 2)
+  return {
+    start,
+    end,
+    top: start * rowHeight,
+    bottom: Math.max(0, (count - end) * rowHeight),
+    enabled: true,
+  }
+}
+
+function useVirtualSelectionScroll(ids, selectedId, rowHeight, enabled) {
+  useEffect(() => {
+    if (!enabled || selectedId == null) return
+    const index = ids.indexOf(selectedId)
+    if (index < 0) return
+
+    const scroller = document.getElementById('paper-list')
+    if (!scroller) return
+
+    const rowTop = index * rowHeight
+    const rowBottom = rowTop + rowHeight
+    const viewTop = scroller.scrollTop
+    const viewBottom = viewTop + scroller.clientHeight
+
+    if (rowTop < viewTop) {
+      scroller.scrollTop = rowTop
+    } else if (rowBottom > viewBottom) {
+      scroller.scrollTop = Math.max(0, rowBottom - scroller.clientHeight)
+    }
+  }, [ids, selectedId, rowHeight, enabled])
+}
 
 function formatSimilarity(value) {
   return value != null ? value.toFixed(4) : '—'
@@ -32,18 +98,15 @@ function SelectBox({ checked, onChange, title }) {
   )
 }
 
-function ListItem({ paper }) {
-  const { selectedId, selectedIds, selectPaper, papers, filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, openNotesModal } = useStore()
-  const isSelected = selectedIds.includes(paper.id)
+function ListItem({ paper, isSelected, isFocused, orderedIds, onSelect, onOpenNotes }) {
   const ref = useRef(null)
-  const orderedIds = filterPapers(papers, { filterMode, filterTagId, filterSurveyTopicId, activeCollectionId }).map((p) => p.id)
 
   useEffect(() => {
-    if (paper.id === selectedId) ref.current?.scrollIntoView({ block: 'nearest' })
-  }, [paper.id, selectedId])
+    if (isFocused) ref.current?.scrollIntoView({ block: 'nearest' })
+  }, [isFocused])
 
   const handleClick = (e) => {
-    selectPaper(paper.id, {
+    onSelect(paper.id, {
       range: e.shiftKey,
       toggle: e.metaKey || e.ctrlKey,
       orderedIds,
@@ -51,8 +114,8 @@ function ListItem({ paper }) {
   }
 
   const handleDoubleClick = () => {
-    selectPaper(paper.id, { orderedIds })
-    openNotesModal(paper.id)
+    onSelect(paper.id, { orderedIds })
+    onOpenNotes(paper.id)
   }
 
   return (
@@ -67,7 +130,7 @@ function ListItem({ paper }) {
         <SelectBox
           checked={isSelected}
           title={isSelected ? 'Deselect paper' : 'Select paper'}
-          onChange={() => selectPaper(paper.id, { toggle: true, orderedIds })}
+          onChange={() => onSelect(paper.id, { toggle: true, orderedIds })}
         />
       </div>
       <div className="paper-item-title">{paper.title}</div>
@@ -105,10 +168,29 @@ function TableView({ papers }) {
     selectedId, selectedIds, selectPaper, selectAllPapers, setSelectedIds,
     visibleCols, columnWidths, sortCol, sortDir, setSort, setColumnWidth,
     toggleCol, reorderVisibleCols, similarView, addPaperRelation, showToast, openNotesModal,
-  } = useStore()
+  } = useStore((s) => ({
+    selectedId: s.selectedId,
+    selectedIds: s.selectedIds,
+    selectPaper: s.selectPaper,
+    selectAllPapers: s.selectAllPapers,
+    setSelectedIds: s.setSelectedIds,
+    visibleCols: s.visibleCols,
+    columnWidths: s.columnWidths,
+    sortCol: s.sortCol,
+    sortDir: s.sortDir,
+    setSort: s.setSort,
+    setColumnWidth: s.setColumnWidth,
+    toggleCol: s.toggleCol,
+    reorderVisibleCols: s.reorderVisibleCols,
+    similarView: s.similarView,
+    addPaperRelation: s.addPaperRelation,
+    showToast: s.showToast,
+    openNotesModal: s.openNotesModal,
+  }), shallow)
   const [draggedColId, setDraggedColId] = useState(null)
   const [columnMenu, setColumnMenu] = useState(null)
   const suppressHeaderClickRef = useRef(false)
+  const virtual = useVirtualWindow(papers.length, TABLE_ROW_HEIGHT)
 
   const columnById = useMemo(() => new Map(COLUMN_DEFS.map((col) => [col.id, col])), [])
   const visibleDefs = useMemo(() => (
@@ -196,9 +278,12 @@ function TableView({ papers }) {
     })
   }, [papers, sortCol, sortDir])
 
-  const sortedIds = sorted.map((item) => item.id)
-  const allSelected = sortedIds.length > 0 && sortedIds.every((id) => selectedIds.includes(id))
+  const sortedIds = useMemo(() => sorted.map((item) => item.id), [sorted])
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const allSelected = sortedIds.length > 0 && sortedIds.every((id) => selectedIdSet.has(id))
   const isRelatedPicker = similarView?.mode === 'add_related'
+  const visibleRows = virtual.enabled ? sorted.slice(virtual.start, virtual.end) : sorted
+  useVirtualSelectionScroll(sortedIds, selectedId, TABLE_ROW_HEIGHT, virtual.enabled)
 
   const handleAddRelated = async (paper) => {
     if (!isRelatedPicker || paper.relation_exists) return
@@ -258,13 +343,18 @@ function TableView({ papers }) {
           </tr>
         </thead>
         <tbody>
-          {sorted.map((paper, index) => (
+          {virtual.enabled && virtual.top > 0 && (
+            <tr aria-hidden="true">
+              <td colSpan={visibleDefs.length + 1} style={{ height: virtual.top, padding: 0, border: 0 }} />
+            </tr>
+          )}
+          {visibleRows.map((paper, index) => (
             <TableRow
               key={paper.id}
               paper={paper}
-              rowIndex={index + 1}
+              rowIndex={(virtual.enabled ? virtual.start : 0) + index + 1}
               visibleDefs={visibleDefs}
-              isSelected={selectedIds.includes(paper.id)}
+              isSelected={selectedIdSet.has(paper.id)}
               isFocused={paper.id === selectedId}
               onSelect={selectPaper}
               orderedIds={sortedIds}
@@ -273,6 +363,11 @@ function TableView({ papers }) {
               onOpenNotes={openNotesModal}
             />
           ))}
+          {virtual.enabled && virtual.bottom > 0 && (
+            <tr aria-hidden="true">
+              <td colSpan={visibleDefs.length + 1} style={{ height: virtual.bottom, padding: 0, border: 0 }} />
+            </tr>
+          )}
         </tbody>
       </table>
       {columnMenu && (
@@ -407,12 +502,36 @@ export default function PaperList() {
   const {
     papers, filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, viewMode, similarView, closeSimilarView,
     filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin,
-  } = useStore()
+    selectedId, selectedIds, selectPaper, openNotesModal,
+  } = useStore((s) => ({
+    papers: s.papers,
+    filterMode: s.filterMode,
+    filterTagId: s.filterTagId,
+    filterSurveyTopicId: s.filterSurveyTopicId,
+    activeCollectionId: s.activeCollectionId,
+    viewMode: s.viewMode,
+    similarView: s.similarView,
+    closeSimilarView: s.closeSimilarView,
+    filterYearMin: s.filterYearMin,
+    filterYearMax: s.filterYearMax,
+    filterCitationMin: s.filterCitationMin,
+    filterCitationMax: s.filterCitationMax,
+    filterSimilarityMin: s.filterSimilarityMin,
+    selectedId: s.selectedId,
+    selectedIds: s.selectedIds,
+    selectPaper: s.selectPaper,
+    openNotesModal: s.openNotesModal,
+  }), shallow)
 
   const filtered = useMemo(
     () => filterPapers(papers, { filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin }),
     [papers, filterMode, filterTagId, filterSurveyTopicId, activeCollectionId, filterYearMin, filterYearMax, filterCitationMin, filterCitationMax, filterSimilarityMin]
   )
+  const orderedIds = useMemo(() => filtered.map((paper) => paper.id), [filtered])
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const virtual = useVirtualWindow(filtered.length, LIST_ROW_HEIGHT)
+  const visibleItems = virtual.enabled ? filtered.slice(virtual.start, virtual.end) : filtered
+  useVirtualSelectionScroll(orderedIds, selectedId, LIST_ROW_HEIGHT, virtual.enabled)
 
   if (similarView) {
     return (
@@ -451,5 +570,21 @@ export default function PaperList() {
     return <TableView papers={filtered} />
   }
 
-  return filtered.map((p) => <ListItem key={p.id} paper={p} />)
+  return (
+    <>
+      {virtual.enabled && virtual.top > 0 && <div aria-hidden="true" style={{ height: virtual.top }} />}
+      {visibleItems.map((p) => (
+        <ListItem
+          key={p.id}
+          paper={p}
+          isSelected={selectedIdSet.has(p.id)}
+          isFocused={p.id === selectedId}
+          orderedIds={orderedIds}
+          onSelect={selectPaper}
+          onOpenNotes={openNotesModal}
+        />
+      ))}
+      {virtual.enabled && virtual.bottom > 0 && <div aria-hidden="true" style={{ height: virtual.bottom }} />}
+    </>
+  )
 }
